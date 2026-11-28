@@ -2539,3 +2539,14 @@ The probe refuses a report path that points to the research record or to the oth
 The tests gave `8 passed` for the microphone and `85 passed` for the probe.
 At the base revision and with the repair checks removed, the regression tests gave `10 failed, 2 passed`.
 These checks did not build firmware for the device or connect to a device.
+
+## Release file check
+
+The check refuses ESP32-S3 factory images based on the bootloader header at `0x0`.
+For ESP32 and ESP32-S2 images, the check examines the bootloader header at `0x1000` and the app partition.
+The tests use synthetic headers and gave `124 passed`.
+Removal of the check at `0x0` caused an ESP32-S3 test failure.
+
+The check refuses Intel HEX files in TAR and ZIP archives.
+It names component version mismatches in the build lock file.
+The archive limits did not change.

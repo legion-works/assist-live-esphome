@@ -293,7 +293,6 @@ def merged_esp_image(data: bytes, stream: IO[bytes] | None = None) -> bool:
     """Find a factory image. With a stream, data is only the file prefix."""
     if not esp_image_header(data, 0x1000):
         return False
-    # ESP32-S3 factory images contain a partition table and an app partition.
     for offset in range(0x8000, min(len(data), 0x9000) - 31, 32):
         entry = data[offset : offset + 32]
         if entry[:2] != b"\xaa\x50":

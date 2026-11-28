@@ -32,19 +32,8 @@ def test_compiled_suffix_is_refused(tmp_path: Path, suffix: str) -> None:
 
 @pytest.mark.parametrize(
     "magic",
-    [
-        b"\x7fELF",
-        b"\xe9\x03\x00\x00" + b"\0" * 20,
-        b"\xff" * 4096
-        + b"\xe9\x03\x00\x00"
-        + b"\0" * 20
-        + b"\xff" * (0x8000 - 4096 - 24)
-        + struct.pack("<HBBII16sI", 0x50AA, 0, 0, 0x10000, 0x100000, b"app", 0)
-        + b"\xff" * (0x10000 - 0x8000 - 32)
-        + b"\xe9\x03\x00\x00"
-        + b"\0" * 20,
-    ],
-    ids=["elf", "app", "factory"],
+    [b"\x7fELF", b"\xe9\x03\x00\x00" + b"\0" * 20],
+    ids=["elf", "app"],
 )
 def test_renamed_image_is_refused(tmp_path: Path, magic: bytes) -> None:
     from tools.check_release import check_release
@@ -54,21 +43,59 @@ def test_renamed_image_is_refused(tmp_path: Path, magic: bytes) -> None:
     assert check_release([image])
 
 
+@pytest.mark.parametrize(
+    "boot_offset,segments,chip_id,refused",
+    [
+        (0, 3, 9, True),
+        (0x1000, 3, 0, True),
+        (0x1000, 3, 2, True),
+        (0x1000, 0, 0, False),
+        (0x1000, 17, 0, False),
+    ],
+    ids=["esp32-s3", "esp32", "esp32-s2", "zero-segments", "too-many-segments"],
+)
+def test_renamed_factory_image_checks_boot_header(
+    tmp_path: Path, boot_offset: int, segments: int, chip_id: int, refused: bool
+) -> None:
+    from tools.check_release import check_release
+
+    image = bytearray(b"\xff" * (0x10000 + 24))
+    struct.pack_into("<BB10xH10x", image, boot_offset, 0xE9, segments, chip_id)
+    struct.pack_into(
+        "<HBBII16sI", image, 0x8000, 0x50AA, 0, 0, 0x10000, 0x100000, b"app", 0
+    )
+    struct.pack_into("<BB10xH10x", image, 0x10000, 0xE9, 3, chip_id)
+    path = tmp_path / "firmware.txt"
+    path.write_bytes(image)
+    expected = [f"{path.name}: compiled image magic"] if refused else []
+    assert check_release([path]) == expected
+
+
 @pytest.mark.parametrize("archive_type", ["tar", "zip"])
-def test_release_archive_is_inspected(tmp_path: Path, archive_type: str) -> None:
+@pytest.mark.parametrize(
+    "name,content,reason",
+    [
+        ("firmware.txt", b"\x7fELFrenamed", "compiled image magic"),
+        ("firmware.hex", b":00000001FF\n", "compiled artifact suffix"),
+    ],
+    ids=["renamed-ELF", "Intel-HEX"],
+)
+def test_release_archive_is_inspected(
+    tmp_path: Path, archive_type: str, name: str, content: bytes, reason: str
+) -> None:
     from tools.check_release import check_release
 
     archive = tmp_path / f"source.{archive_type}"
-    content = b"\x7fELFrenamed"
+    name = f"source/{name}"
     if archive_type == "tar":
         with tarfile.open(archive, "w") as target:
-            member = tarfile.TarInfo("source/firmware.txt")
+            member = tarfile.TarInfo(name)
             member.size = len(content)
             target.addfile(member, io.BytesIO(content))
     else:
         with zipfile.ZipFile(archive, "w") as target:
-            target.writestr("source/firmware.txt", content)
-    assert check_release([archive])
+            target.writestr(name, content)
+    assert check_release([archive]) == [f"{archive.name}!{name}: {reason}"]
 
 
 class Zeros(io.RawIOBase):
@@ -915,7 +942,14 @@ def test_compile_checks_component_versions(tmp_path, change):
         lock.unlink()
     log = tmp_path / "compile.log"
     log.write_text("INFO Successfully compiled program.\n")
-    assert check_log(log, compile_log=True)
+    errors = check_log(log, compile_log=True)
+    if change == "version":
+        assert errors == [
+            "baseline version mismatch: dependencies.lock:"
+            "dependencies.esphome/micro-opus.version: expected 0.4.1"
+        ]
+    else:
+        assert errors
 
 
 CI_CMAKE_DEPRECATIONS = (
