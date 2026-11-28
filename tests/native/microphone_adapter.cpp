@@ -1001,7 +1001,53 @@ static void concurrent_receive_and_hooks() {
   std::cout << "PASS concurrent receive cycles=" << cycle << "\n";
 }
 
+static void reconnect_emits_mic_open(bool allocation_fails) {
+  PhysicalMicrophone physical;
+  switch_::Switch wake_sound;
+  TimingComponent parent;
+  voice_assistant::VoiceAssistant va;
+  voice_assistant::global_voice_assistant = &va;
+  PreRollMicrophone mic;
+  mic.set_source(&physical);
+  mic.set_wake_sound(&wake_sound);
+  mic.set_parent(&parent);
+  test_allocation_fails = allocation_fails;
+  mic.setup();
+  test_allocation_fails = false;
+  parent.set_pre_roll(&mic);
+  parent.setup();
+
+  set_time(1000);
+  va.running = true;
+  mic.start();
+  parent.command_stream_start();
+  mic.listening();
+  assert(parent.take().stage == Stage::MIC_OPEN);
+  // ESPHome calls on_client_disconnected without on_end during microphone streaming.
+  mic.clear();
+  mic.stop();
+  va.running = false;
+  mic.loop();
+
+  set_time(2000);
+  va.running = true;
+  mic.start();
+  parent.command_stream_start();
+  assert(!parent.empty() && "reconnect must emit a new MIC_OPEN without a previous on_end");
+  const auto event = parent.take();
+  assert(event.stage == Stage::MIC_OPEN && event.device_ms == 2000);
+  assert(parent.empty());
+  mic.stop();
+  voice_assistant::global_voice_assistant = nullptr;
+  std::cout << "PASS disconnect and reconnect\n";
+}
+
 int main(int argc, char **argv) {
+  if (argc == 2 && (std::string(argv[1]) == "disconnect-buffered" ||
+                    std::string(argv[1]) == "disconnect-fallback")) {
+    reconnect_emits_mic_open(std::string(argv[1]) == "disconnect-fallback");
+    return 0;
+  }
   if (argc == 2 && std::string(argv[1]) == "concurrent") {
     concurrent_receive_and_hooks();
     return 0;

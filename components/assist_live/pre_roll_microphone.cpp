@@ -335,6 +335,9 @@ bool PreRollMicrophone::turn_active() {
 
 void PreRollMicrophone::clear() {
   finish_turn();
+  // A disconnect can omit on_end. Without the buffer, finish_turn does not close the stream.
+  if (!buffer_)
+    parent_->command_stream_end();
   LockGuard lock(mutex_);
   if (buffer_)
     buffer_->stop();

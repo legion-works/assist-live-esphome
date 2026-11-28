@@ -630,6 +630,93 @@ def test_cli_refuses_research_output_before_reading_secrets(tmp_path, monkeypatc
         )
 
 
+@pytest.fixture
+def research_record(tmp_path, monkeypatch):
+    from tools import probe_device
+
+    root = tmp_path / "repo"
+    monkeypatch.setattr(probe_device, "ROOT", root)
+    record = root / "docs/research/q1-device-probe.md"
+    record.parent.mkdir(parents=True)
+    record.write_text("Hand-written procedure\n")
+    return record
+
+
+@pytest.mark.parametrize("slot", [".md", ".events.jsonl"])
+@pytest.mark.parametrize("link", ["symlink_to", "hardlink_to"])
+def test_cli_refuses_research_output_alias_before_reading_secrets(
+    tmp_path, monkeypatch, capsys, research_record, slot, link
+):
+    from tools import probe_device
+
+    def forbidden(*args):
+        pytest.fail("a protected research record must stop before secret access")
+
+    monkeypatch.setattr(probe_device, "read_secrets", forbidden)
+    report = tmp_path / "trial.md"
+    getattr(report.with_suffix(slot), link)(research_record)
+    argv = [
+        "--sample",
+        str(tmp_path / "sample.jsonl"),
+        "--secrets",
+        str(tmp_path / "external.yaml"),
+        "--report",
+        str(report),
+    ]
+    if slot == ".md" and link == "symlink_to":
+        with pytest.raises(SystemExit) as exc:
+            probe_device.main(argv)
+        assert exc.value.code == 2
+        assert "must not replace the research record" in capsys.readouterr().err
+    else:
+        assert probe_device.main(argv) == 1
+        assert "must not replace the research record" in capsys.readouterr().out
+    assert research_record.read_text() == "Hand-written procedure\n"
+
+
+@pytest.mark.parametrize("slot", [".md", ".events.jsonl"])
+@pytest.mark.parametrize("link", ["symlink_to", "hardlink_to"])
+def test_report_write_refuses_opened_research_alias(
+    tmp_path, monkeypatch, research_record, slot, link
+):
+    from tools import probe_device
+
+    report = tmp_path / "trial.md"
+    companion = report.with_suffix(".events.jsonl")
+    for output in (report, companion):
+        output.write_text("Previous report\n")
+    alias = report.with_suffix(slot)
+    original_open = os.open
+
+    def open_with_alias(path, *args, **kwargs):
+        if path == alias:
+            alias.unlink()
+            getattr(alias, link)(research_record)
+        return original_open(path, *args, **kwargs)
+
+    reader = probe_device.EvidenceReader(TOKEN, RUN)
+    with monkeypatch.context() as patch:
+        patch.setattr(probe_device.os, "open", open_with_alias)
+        with pytest.raises(ValueError, match="research record"):
+            probe_device.write_report(report, reader, 1000, 10, recorded=True)
+    assert research_record.read_text() == "Hand-written procedure\n"
+    other = companion if alias == report else report
+    assert other.read_text() == "Previous report\n"
+
+
+@pytest.mark.parametrize("link", ["symlink_to", "hardlink_to"])
+def test_report_write_refuses_shared_output_identity(tmp_path, link):
+    from tools import probe_device
+
+    report = tmp_path / "trial.md"
+    report.write_text("Previous report\n")
+    getattr(report.with_suffix(".events.jsonl"), link)(report)
+    reader = probe_device.EvidenceReader(TOKEN, RUN)
+    with pytest.raises(ValueError, match="same file"):
+        probe_device.write_report(report, reader, 1000, 10, recorded=True)
+    assert report.read_text() == "Previous report\n"
+
+
 @pytest.mark.parametrize(
     "alias",
     ["secrets", "symlink", "hardlink", "sample", "derived", "salt", "raw"],

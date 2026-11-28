@@ -18,6 +18,7 @@ from typing import Any
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+RESEARCH_RECORD = Path("docs/research/q1-device-probe.md")
 PORT = 8765
 REQUIRED = {
     "wifi_ssid",
@@ -97,7 +98,7 @@ def read_secrets(path: Path) -> dict[str, str]:
 
 
 def refuse_report_aliases(report: Path, secrets: Path, sample: Path | None) -> None:
-    """Refuse report paths that resolve to an input or to a trial record.
+    """Refuse report paths that point to an input or a protected record.
 
     The names of the packet log and the salt contain the run identifier from
     the secrets file. This check runs before the tool reads the secrets file.
@@ -106,13 +107,18 @@ def refuse_report_aliases(report: Path, secrets: Path, sample: Path | None) -> N
     evidence = secrets.resolve().parent
     inputs = [secrets, *([sample] if sample is not None else [])]
     protected = file_identities(protected_files(secrets, sample))
+    research = (ROOT / RESEARCH_RECORD).resolve()
+    research_ids = file_identities([research])
     for output in (report, report.with_suffix(".events.jsonl")):
         target = output.resolve()
+        target_ids = file_identities([target])
+        if target == research or target_ids & research_ids:
+            raise ValueError("trial report must not replace the research record")
         if target.parent == evidence and TRIAL_RECORD.fullmatch(target.name):
             raise ValueError("trial report must not replace a trial record")
         if any(target == path.resolve() for path in inputs):
             raise ValueError("trial report must not replace an input file")
-        if file_identities([target]) & protected:
+        if target_ids & protected:
             raise ValueError("trial report must not replace an input or trial record")
 
 
@@ -322,7 +328,9 @@ def write_report(
     recorded: bool = False,
     protected: Sequence[Path] = (),
 ) -> None:
-    if path.resolve() == (ROOT / "docs/research/q1-device-probe.md").resolve():
+    companion = path.with_suffix(".events.jsonl")
+    research = (ROOT / RESEARCH_RECORD).resolve()
+    if any(output.resolve() == research for output in (path, companion)):
         raise ValueError("trial report must not replace the research record")
     state = (
         "Recorded sample. Device trial: not run."
@@ -367,25 +375,32 @@ def write_report(
             ]
         )
     outputs = {
-        path.with_suffix(".events.jsonl"): "".join(
-            json.dumps(event) + "\n" for event in reader.events
-        ),
+        companion: "".join(json.dumps(event) + "\n" for event in reader.events),
         path: "\n".join(lines),
     }
-    # Open without truncation and compare the opened file with the inputs and
-    # the trial records. Thus a file name that someone adds after the first
-    # check cannot replace a record.
+    # A path can change after the first check. Check both open files before
+    # changing either file.
     identities = file_identities(protected)
+    research_ids = file_identities([research])
+    output_ids = set()
     targets = []
     try:
         for output in outputs:
             target = os.fdopen(os.open(output, os.O_WRONLY | os.O_CREAT, 0o666), "w")
             targets.append(target)
             status = os.fstat(target.fileno())
-            if (status.st_dev, status.st_ino) in identities:
+            identity = (status.st_dev, status.st_ino)
+            if identity in research_ids:
+                raise ValueError("trial report must not replace the research record")
+            if identity in identities:
                 raise ValueError(
                     "trial report must not replace an input or trial record"
                 )
+            if identity in output_ids:
+                raise ValueError(
+                    "trial report and JSONL companion must not be the same file"
+                )
+            output_ids.add(identity)
         for target, text in zip(targets, outputs.values(), strict=True):
             target.truncate(0)
             target.write(text)
@@ -530,10 +545,7 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("recorded samples cannot arm a device")
         if args.arm and args.bind is None:
             parser.error("--arm requires --bind with the host LAN address")
-        if (
-            args.report.resolve()
-            == (ROOT / "docs/research/q1-device-probe.md").resolve()
-        ):
+        if args.report.resolve() == (ROOT / RESEARCH_RECORD).resolve():
             parser.error("trial report must not replace the research record")
         if not 1 <= args.seconds <= 600:
             parser.error("--seconds must be 1 to 600")

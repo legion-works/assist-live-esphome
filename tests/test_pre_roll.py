@@ -202,6 +202,25 @@ def build_microphone_adapter(tmp_path, flags):
     return executable
 
 
+@pytest.fixture(scope="module")
+def disconnect_adapter(tmp_path_factory):
+    return build_microphone_adapter(tmp_path_factory.mktemp("disconnect"), [])
+
+
+@pytest.mark.parametrize("mode", ["disconnect-buffered", "disconnect-fallback"])
+def test_native_reconnect_emits_mic_open(disconnect_adapter, mode, tmp_path):
+    result = subprocess.run(
+        [disconnect_adapter, mode],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "PASS disconnect and reconnect" in result.stdout
+
+
 @pytest.mark.parametrize("diagnostics", [False, True])
 @pytest.mark.parametrize("feedback", [False, True])
 def test_native_microphone_adapter_callback_allocations(

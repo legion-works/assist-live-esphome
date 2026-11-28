@@ -2531,3 +2531,11 @@ The four ESPHome compiles gave no new warnings.
 CI downloads the public-tree checker from `main` in `legion-works/assist-live`.
 The test runs the workflow command with a test download. It examines the history and denylist options that the checker gets.
 The CI tests gave `37 passed`. `actionlint`, Ruff, and mypy gave exit code 0.
+
+## Microphone reconnect and probe report files
+
+The native tests disconnect the client during a command without an `on_end` event. The next command sends `mic_open` with or without a history buffer.
+The probe refuses a report path that points to the research record or to the other report file.
+The tests gave `8 passed` for the microphone and `85 passed` for the probe.
+At the base revision and with the repair checks removed, the regression tests gave `10 failed, 2 passed`.
+These checks did not build firmware for the device or connect to a device.
