@@ -24,8 +24,9 @@ Set `ESPHOME_WORK_DIR` to change it.
 The Taskfile sets `ESPHOME_DATA_DIR` to `<work-root>/data` and `ESPHOME_BUILD_PATH` to `<work-root>/build`.
 The check includes compilation and secret checks of the source output and the repository.
 
-The lock file selects ESPHome `2026.10.0`.
-The supported-version matrix contains only ESPHome `2026.10.0`.
+The lock file and CI select ESPHome `2026.11.1`.
+The development lock is not for Intel macOS.
+On that platform, the upstream dependencies specify different versions of `cryptography`.
 This compile check is not a hardware compatibility claim.
 
 The first compile downloads the build tools and external dependencies.

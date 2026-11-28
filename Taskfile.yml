@@ -1,6 +1,7 @@
 version: '3'
 
 vars:
+  ESPHOME_VERSION: '2026.11.1'
   WORK_ROOT:
     sh: 'printf "%s" "${ESPHOME_WORK_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/assist-live-esphome}"'
 
@@ -62,6 +63,7 @@ tasks:
 
   config:
     cmds:
+      - 'test "$(uv run --locked esphome version)" = "Version: {{.ESPHOME_VERSION}}"'
       - mkdir -p "{{.WORK_ROOT}}"
       - |
         set -eu

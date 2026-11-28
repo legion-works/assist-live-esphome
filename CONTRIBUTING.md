@@ -8,7 +8,13 @@ Keep each change small for review.
 
 Install `uv`, Task, `actionlint`, and Gitleaks.
 Use Python `>=3.12.0,<3.15` and a system C++20 compiler for the native tests.
-The native runtime tests download the ArduinoJson header and check its SHA-256.
+
+The development lock is not for Intel macOS.
+On that platform, the `cryptography` version for ESPHome `2026.11.1` is not compatible with `aioesphomeapi`.
+On an Intel Mac, use an x86-64 Linux virtual machine or a container with Python, the compiler, and the tools listed above.
+
+The native tests download the ArduinoJson header and the ESP Audio Libraries source archive.
+The tests check the SHA-256 of each file.
 Use the checked-in lock file. Run the complete check from the repository root:
 
 ```sh

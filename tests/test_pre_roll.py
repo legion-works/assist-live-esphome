@@ -132,7 +132,31 @@ def test_native_pre_roll_history_and_pacing(tmp_path):
     assert run([executable]) == "PASS pre-roll\n"
 
 
-def build_microphone_adapter(tmp_path, flags):
+@pytest.fixture(scope="module")
+def native_audio_libs(tmp_path_factory):
+    import hashlib
+    import io
+    import tarfile
+    import urllib.request
+
+    tmp_path = tmp_path_factory.mktemp("native-audio-libs")
+    audio_ref = "e06373fa41529064cb852e2312a32a8148ddaaac"
+    audio_root = tmp_path / f"esp-audio-libs-{audio_ref}"
+    with urllib.request.urlopen(
+        f"https://codeload.github.com/esphome-libs/esp-audio-libs/tar.gz/{audio_ref}",
+        timeout=60,
+    ) as response:
+        archive = response.read(2_000_001)
+    assert len(archive) <= 2_000_000
+    assert hashlib.sha256(archive).hexdigest() == (
+        "39ae71dd160e1f941c3881f707e97eff9998fc5a636ff2eb22f4e6be3ee03ea9"
+    )
+    with tarfile.open(fileobj=io.BytesIO(archive)) as source:
+        source.extractall(tmp_path, filter="data")
+    return audio_root
+
+
+def build_microphone_adapter(tmp_path, flags, audio_root):
     from importlib import resources
 
     from tests.event_vectors import COMPONENT, compiler, native_json_include, run
@@ -171,7 +195,7 @@ def build_microphone_adapter(tmp_path, flags):
     command = [
         compiler(),
         *flags,
-        "-std=c++17",
+        "-std=c++20",
         "-Wall",
         "-Wextra",
         "-Werror",
@@ -186,10 +210,13 @@ def build_microphone_adapter(tmp_path, flags):
         "-I",
         native_json_include().name,
         "-I",
+        str(audio_root / "include"),
+        "-I",
         str(COMPONENT),
         str(ROOT / "tests/native/microphone_adapter.cpp"),
         str(COMPONENT / "event_codec.cpp"),
         str(COMPONENT / "assist_live.cpp"),
+        str(audio_root / "src/pcm_convert.cpp"),
         str(
             resources.files("esphome").joinpath(
                 "components/microphone/microphone_source.cpp"
@@ -203,8 +230,10 @@ def build_microphone_adapter(tmp_path, flags):
 
 
 @pytest.fixture(scope="module")
-def disconnect_adapter(tmp_path_factory):
-    return build_microphone_adapter(tmp_path_factory.mktemp("disconnect"), [])
+def disconnect_adapter(tmp_path_factory, native_audio_libs):
+    return build_microphone_adapter(
+        tmp_path_factory.mktemp("disconnect"), [], native_audio_libs
+    )
 
 
 @pytest.mark.parametrize("mode", ["disconnect-buffered", "disconnect-fallback"])
@@ -224,7 +253,7 @@ def test_native_reconnect_emits_mic_open(disconnect_adapter, mode, tmp_path):
 @pytest.mark.parametrize("diagnostics", [False, True])
 @pytest.mark.parametrize("feedback", [False, True])
 def test_native_microphone_adapter_callback_allocations(
-    tmp_path, diagnostics, feedback
+    tmp_path, diagnostics, feedback, native_audio_libs
 ):
     from tests.event_vectors import run
 
@@ -236,7 +265,7 @@ def test_native_microphone_adapter_callback_allocations(
             "-DUSE_ASSIST_LIVE_PRE_ROLL_BUFFER_FEEDBACK",
             "-DUSE_VOICE_ASSISTANT_MICROPHONE_BUFFER_STATE",
         ]
-    executable = build_microphone_adapter(tmp_path, flags)
+    executable = build_microphone_adapter(tmp_path, flags, native_audio_libs)
     output = run([executable])
     assert "PASS microphone adapter" in output
     for line in (
@@ -274,9 +303,13 @@ def test_native_microphone_adapter_callback_allocations(
     assert "arm_to_start_ms=1001 arm_expired=1" in output
 
 
-def test_native_microphone_adapter_concurrent_receive_has_no_data_race(tmp_path):
+def test_native_microphone_adapter_concurrent_receive_has_no_data_race(
+    tmp_path, native_audio_libs
+):
     executable = build_microphone_adapter(
-        tmp_path, ["-fsanitize=thread", "-O1", "-g", "-DUSE_ASSIST_LIVE_DIAGNOSTICS"]
+        tmp_path,
+        ["-fsanitize=thread", "-O1", "-g", "-DUSE_ASSIST_LIVE_DIAGNOSTICS"],
+        native_audio_libs,
     )
     result = subprocess.run(
         [executable, "concurrent"],

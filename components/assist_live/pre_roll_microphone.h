@@ -11,6 +11,7 @@
 #endif
 #include <memory>
 #include <optional>
+#include <span>
 
 namespace esphome::assist_live {
 class AssistLiveComponent;
@@ -54,9 +55,9 @@ public:
 #endif
 
 protected:
-  void receive_(const std::vector<uint8_t> &data);
-  void deliver_(const std::vector<uint8_t> &data);
-  void push_frames_(const std::vector<uint8_t> &data);
+  void receive_(const microphone::AudioCapture &capture);
+  void deliver_(const microphone::AudioCapture &capture);
+  void push_frames_(std::span<const uint8_t> data);
   void update_mute_();
   void log_turn_();
   microphone::Microphone *source_{nullptr};

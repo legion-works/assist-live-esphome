@@ -31,7 +31,7 @@ void PreRollMicrophone::setup() {
       buffer_.reset(new PreRollBuffer(memory_, length_ms_ * 16, capacity_));
     }
   }
-  source_->add_data_callback([this](const std::vector<uint8_t> &data) { receive_(data); });
+  source_->add_data_callback([this](const microphone::AudioCapture &capture) { receive_(capture); });
 }
 
 void PreRollMicrophone::update_mute_() {
@@ -49,25 +49,26 @@ void PreRollMicrophone::update_mute_() {
     passthrough_ = true;
 }
 
-void PreRollMicrophone::deliver_(const std::vector<uint8_t> &data) {
-  if (effective_mute_) {
+void PreRollMicrophone::deliver_(const microphone::AudioCapture &capture) {
+  if (effective_mute_ || get_mute_state()) {
     // Reuse the setup allocation, also when a source supplies a larger block.
     constexpr size_t SILENCE_BYTES = 256 * sizeof(StereoFrame);
-    for (size_t offset = 0; offset < data.size(); offset += SILENCE_BYTES) {
-      silence_.resize(std::min(SILENCE_BYTES, data.size() - offset));
-      data_callbacks_.call(silence_);
+    for (size_t offset = 0; offset < capture.data.size(); offset += SILENCE_BYTES) {
+      silence_.resize(std::min(SILENCE_BYTES, capture.data.size() - offset));
+      publish_audio_(silence_, capture.stream_info);
     }
   } else {
-    data_callbacks_.call(data);
+    data_callbacks_.call(capture);
   }
 }
 
-void PreRollMicrophone::receive_(const std::vector<uint8_t> &data) {
+void PreRollMicrophone::receive_(const microphone::AudioCapture &capture) {
+  const auto data = capture.data;
   LockGuard lock(mutex_);
   update_mute_();
   if (!buffer_) {
     if (listeners_ != 0)
-      deliver_(data);
+      deliver_(capture);
     return;
   }
   const bool idle = !turn_active_ && !arm_pending_;
@@ -75,7 +76,7 @@ void PreRollMicrophone::receive_(const std::vector<uint8_t> &data) {
     push_frames_(data);
   if (listeners_ != 0 && !arm_pending_ && !wake_bound_ &&
       (idle || passthrough_ || effective_mute_)) {
-    deliver_(data);
+    deliver_(capture);
     if (turn_active_)
       buffer_->account_passthrough(data.size() / sizeof(StereoFrame));
     return;
@@ -87,7 +88,7 @@ void PreRollMicrophone::receive_(const std::vector<uint8_t> &data) {
   push_frames_(data);
 }
 
-void PreRollMicrophone::push_frames_(const std::vector<uint8_t> &data) {
+void PreRollMicrophone::push_frames_(std::span<const uint8_t> data) {
   // memcpy does not require the physical byte vector to have int32 alignment.
   for (size_t offset = 0; offset + sizeof(StereoFrame) <= data.size(); offset += sizeof(StereoFrame)) {
     StereoFrame frame;
@@ -247,7 +248,7 @@ void PreRollMicrophone::loop() {
       output_.resize(count * sizeof(StereoFrame));
       std::memcpy(output_.data(), frames, output_.size());
       // Output and capture share the mutex to keep the pass-through splice ordered.
-      data_callbacks_.call(output_);
+      publish_audio_(output_, audio_stream_info_);
       passthrough_ = buffer_->passthrough();
     }
     if (passthrough_)

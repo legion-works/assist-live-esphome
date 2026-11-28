@@ -33,6 +33,7 @@ packages:
   wake_word: !include wake-word.yaml
 
 esphome:
+  min_version: 2026.11.1
   name: ${test_device}
 
 wifi:

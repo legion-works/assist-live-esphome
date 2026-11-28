@@ -61,6 +61,18 @@ def test_production_templates_do_not_require_the_probe_token():
         )
 
 
+def test_firmware_template_requires_the_locked_esphome(monkeypatch):
+    from tools import check_bootstrap
+
+    name = "tests/fixtures/voice-pe.yaml"
+    args = (name, "../../components", "assist-live-compile-test")
+    template = check_bootstrap.check_template(*args)
+    template["esphome"]["min_version"] = "2026.10.0"
+    monkeypatch.setattr(check_bootstrap, "load_checked", lambda _path: template)
+    with pytest.raises(ValueError, match="minimum ESPHome version"):
+        check_bootstrap.check_template(*args)
+
+
 def test_example_comparison_refuses_unused_probe_token():
     from tools.check_bootstrap import compare_example, load_checked
 

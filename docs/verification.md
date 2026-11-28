@@ -2550,3 +2550,11 @@ Removal of the check at `0x0` caused an ESP32-S3 test failure.
 The check refuses Intel HEX files in TAR and ZIP archives.
 It names component version mismatches in the build lock file.
 The archive limits did not change.
+
+## ESPHome 2026.11.1
+
+The examples and compile fixtures keep the stock Voice PE package at `26.9.0` and use the ESPHome `2026.11.1` voice assistant.
+The pre-roll adapter uses `AudioCapture` to send live PCM without a copy. It sends data with a value of zero during microphone mute.
+The unit and native tests gave `351 passed` on Python 3.12 and on Python 3.14.
+The UDP and WebSocket configurations and all four firmware builds gave no new warnings.
+These checks did not use a device.

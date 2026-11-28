@@ -6,9 +6,9 @@ ESPHome is the external build framework. This repository does not copy its sourc
 Its Python code and other non-runtime parts use the MIT license.
 Its C++ runtime uses the GNU General Public License version 3.
 
-Source: <https://github.com/esphome/esphome/tree/704551a6c93c29a311802f7ee97d67a9e9bce718>
+Source: <https://github.com/esphome/esphome/tree/3f5bf1bbae1b1ec51d5e010e6eff7590f5911dee>
 
-License: <https://github.com/esphome/esphome/blob/704551a6c93c29a311802f7ee97d67a9e9bce718/LICENSE>
+License: <https://github.com/esphome/esphome/blob/3f5bf1bbae1b1ec51d5e010e6eff7590f5911dee/LICENSE>
 
 ## Home Assistant Voice PE package
 
@@ -35,3 +35,13 @@ The header stays in a temporary directory, not this repository.
 ArduinoJson uses the MIT license. The firmware uses the same version through ESPHome.
 
 Source: <https://github.com/bblanchon/ArduinoJson/releases/tag/v7.4.3>
+
+## Native microphone tests
+
+The microphone tests use PCM conversion from ESP Audio Libraries `4.1.0`.
+The tests download the source archive, check its SHA-256, and build the conversion code in a temporary directory.
+ESPHome uses the same library in firmware. The C++ code uses GPL version 3.
+
+Source: <https://github.com/esphome-libs/esp-audio-libs/tree/e06373fa41529064cb852e2312a32a8148ddaaac>
+
+License: <https://github.com/esphome-libs/esp-audio-libs/blob/e06373fa41529064cb852e2312a32a8148ddaaac/LICENSE>

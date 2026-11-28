@@ -57,7 +57,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        esphome: ['2026.10.0']
+        esphome: ['2026.11.1']
     env:
       ESPHOME_VERSION: ${{ matrix.esphome }}
       ESPHOME_IDF_DEFAULT_TOOLS_FORCE: 'required;cmake'

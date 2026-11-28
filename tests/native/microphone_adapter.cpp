@@ -49,7 +49,9 @@ public:
   PhysicalMicrophone() { audio_stream_info_ = audio::AudioStreamInfo(32, 2, 16000); }
   void start() override { state_ = microphone::STATE_RUNNING; }
   void stop() override { state_ = microphone::STATE_STOPPED; }
-  void send(const std::vector<uint8_t> &data) { data_callbacks_.call(data); }
+  void send(std::span<uint8_t> data, int64_t capture_time_us = 0) {
+    publish_audio_(data, audio_stream_info_, capture_time_us);
+  }
 };
 class TestMicrophone : public PreRollMicrophone {
 public:
@@ -103,15 +105,15 @@ template<typename T> static void retained_source_lifecycle() {
     left.add_channel(0);
     right.add_channel(1);
     std::vector<int32_t> received_left, received_right;
-    auto collect = [](std::vector<int32_t> &out, const std::vector<uint8_t> &data) {
+    auto collect = [](std::vector<int32_t> &out, std::span<const uint8_t> data) {
       for (size_t i = 0; i < data.size(); i += sizeof(int32_t)) {
         int32_t value;
         std::memcpy(&value, data.data() + i, sizeof(value));
         out.push_back(value);
       }
     };
-    left.add_data_callback([&](const auto &data) { collect(received_left, data); });
-    right.add_data_callback([&](const auto &data) { collect(received_right, data); });
+    left.add_data_callback([&](const microphone::AudioCapture &capture) { collect(received_left, capture.data); });
+    right.add_data_callback([&](const microphone::AudioCapture &capture) { collect(received_right, capture.data); });
     auto feed = [&](int first) {
       std::vector<uint8_t> data(256 * sizeof(StereoFrame));
       for (int i = 0; i < 256; ++i) {
@@ -253,24 +255,41 @@ static void muted_receive_does_not_allocate() {
   microphone.setup();
   assert(!microphone.failed);
   microphone.start();
-  microphone.set_privacy_mute(true);
   size_t sent = 0;
-  microphone.add_data_callback([&](const std::vector<uint8_t> &data) {
-    assert(data.size() <= 2048 && "silence handoff is at most 256 stereo frames");
-    for (uint8_t byte : data)
-      assert(byte == 0 && "muted handoff contains only silence");
-    sent += data.size();
+  bool muted = false;
+  int64_t capture_time_us = 0;
+  microphone.add_data_callback([&](const microphone::AudioCapture &capture) {
+    assert(!(capture.stream_info != audio::AudioStreamInfo(32, 2, 16000)));
+    assert((!muted || capture.data.size() <= 2048) && "silence handoff is at most 256 stereo frames");
+    for (uint8_t byte : capture.data)
+      assert(byte == (muted ? 0 : 0x5a) && "only unmuted capture contains PCM");
+    sent += capture.data.size();
+    capture_time_us = capture.capture_time_us;
   });
   std::vector<uint8_t> input(4096, 0x5a);
-  for (size_t size : {size_t{8}, size_t{1000}, size_t{2048}, size_t{4096}}) {
-    input.resize(size);
-    size_t before = allocations, sent_before = sent;
-    count_allocations = true;
-    physical.send(input);
-    count_allocations = false;
-    assert(allocations == before && "muted real receive path allocates nothing");
-    assert(sent - sent_before == size && "silence chunking preserves every byte");
-  }
+  size_t before = allocations;
+  count_allocations = true;
+  physical.send(input, 123456);
+  count_allocations = false;
+  assert(allocations == before && "live capture forwarding allocates nothing");
+  assert(sent == input.size() && capture_time_us == 123456 && "live capture keeps size and timestamp");
+  muted = true;
+  const auto check_muted_delivery = [&]() {
+    for (size_t size : {size_t{8}, size_t{1000}, size_t{2048}, size_t{4096}}) {
+      input.resize(size, 0x5a);
+      size_t before = allocations, sent_before = sent;
+      count_allocations = true;
+      physical.send(input);
+      count_allocations = false;
+      assert(allocations == before && "muted real receive path allocates nothing");
+      assert(sent - sent_before == size && "silence chunking preserves every byte");
+    }
+  };
+  microphone.set_mute_state(true);
+  check_muted_delivery();
+  microphone.set_mute_state(false);
+  microphone.set_privacy_mute(true);
+  check_muted_delivery();
   microphone.stop();
 }
 
@@ -361,7 +380,8 @@ static void feedback_drain_model(int drain_mode) {
   mic.setup();
   std::vector<int32_t> received;
   size_t used = 0;
-  mic.add_data_callback([&](const auto &data) {
+  mic.add_data_callback([&](const microphone::AudioCapture &capture) {
+    const auto data = capture.data;
     used += data.size() / 4;
     assert(used <= 8192 && "feedback preserves 256 ms per-channel reserve");
     for (size_t offset = 0; offset < data.size(); offset += sizeof(StereoFrame)) {
@@ -459,7 +479,8 @@ template<typename T> static void reply_wake_history(int history_ms) {
     mic.start();
     va.running = true;
     std::vector<StereoFrame> received;
-    mic.add_data_callback([&](const auto &data) {
+    mic.add_data_callback([&](const microphone::AudioCapture &capture) {
+      const auto data = capture.data;
       const auto first = received.size();
       received.resize(first + data.size() / sizeof(StereoFrame));
       std::memcpy(received.data() + first, data.data(), data.size());
@@ -554,15 +575,15 @@ static void allocation_failure_passes_audio_through() {
   left.add_channel(0);
   right.add_channel(1);
   std::vector<int32_t> received_left, received_right;
-  auto collect = [](std::vector<int32_t> &out, const std::vector<uint8_t> &data) {
+  auto collect = [](std::vector<int32_t> &out, std::span<const uint8_t> data) {
     for (size_t i = 0; i < data.size(); i += sizeof(int32_t)) {
       int32_t value;
       std::memcpy(&value, data.data() + i, sizeof(value));
       out.push_back(value);
     }
   };
-  left.add_data_callback([&](const auto &data) { collect(received_left, data); });
-  right.add_data_callback([&](const auto &data) { collect(received_right, data); });
+  left.add_data_callback([&](const microphone::AudioCapture &capture) { collect(received_left, capture.data); });
+  right.add_data_callback([&](const microphone::AudioCapture &capture) { collect(received_right, capture.data); });
   auto feed = [&](int first) {
     std::vector<uint8_t> data(256 * sizeof(StereoFrame));
     for (int i = 0; i < 256; ++i) {
@@ -630,7 +651,8 @@ static void reply_restart_without_buffer() {
   parent.set_pre_roll(&mic);
   parent.setup();
   std::vector<StereoFrame> received;
-  mic.add_data_callback([&](const std::vector<uint8_t> &data) {
+  mic.add_data_callback([&](const microphone::AudioCapture &capture) {
+    const auto data = capture.data;
     const auto first = received.size();
     received.resize(first + data.size() / sizeof(StereoFrame));
     std::memcpy(received.data() + first, data.data(), data.size());
@@ -723,9 +745,13 @@ static void wrong_format_passes_audio_through() {
          "listeners get the physical stream format");
   std::vector<uint8_t> raw_via, raw_direct;
   std::vector<uint8_t> via_out[2], direct_out[2];
-  mic.add_data_callback([&](const std::vector<uint8_t> &data) { raw_via.insert(raw_via.end(), data.begin(), data.end()); });
+  mic.add_data_callback([&](const microphone::AudioCapture &capture) {
+    raw_via.insert(raw_via.end(), capture.data.begin(), capture.data.end());
+  });
   physical.add_data_callback(
-      [&](const std::vector<uint8_t> &data) { raw_direct.insert(raw_direct.end(), data.begin(), data.end()); });
+      [&](const microphone::AudioCapture &capture) {
+        raw_direct.insert(raw_direct.end(), capture.data.begin(), capture.data.end());
+      });
   microphone::MicrophoneSource via_left(&mic, 16, 1, false), via_right(&mic, 16, 1, false);
   microphone::MicrophoneSource direct_left(&physical, 16, 1, false), direct_right(&physical, 16, 1, false);
   microphone::MicrophoneSource *sources[4] = {&via_left, &via_right, &direct_left, &direct_right};
@@ -733,7 +759,9 @@ static void wrong_format_passes_audio_through() {
   for (int i = 0; i < 4; ++i) {
     sources[i]->add_channel(i % 2);
     auto *out = outputs[i];
-    sources[i]->add_data_callback([out](const std::vector<uint8_t> &data) { out->insert(out->end(), data.begin(), data.end()); });
+    sources[i]->add_data_callback([out](const microphone::AudioCapture &capture) {
+      out->insert(out->end(), capture.data.begin(), capture.data.end());
+    });
   }
   auto clear_outputs = [&]() {
     raw_via.clear();
@@ -872,7 +900,8 @@ static void concurrent_receive_and_hooks() {
   left.add_channel(0);
   right.add_channel(1);
   std::vector<int32_t> right_values;
-  left.add_data_callback([&](const std::vector<uint8_t> &data) {
+  left.add_data_callback([&](const microphone::AudioCapture &capture) {
+    const auto data = capture.data;
     std::lock_guard<std::mutex> lock(received_mutex);
     for (size_t i = 0; i < data.size(); i += sizeof(int32_t)) {
       int32_t value;
@@ -880,7 +909,8 @@ static void concurrent_receive_and_hooks() {
       received.push_back(value);
     }
   });
-  right.add_data_callback([&](const std::vector<uint8_t> &data) {
+  right.add_data_callback([&](const microphone::AudioCapture &capture) {
+    const auto data = capture.data;
     std::lock_guard<std::mutex> lock(received_mutex);
     for (size_t i = 0; i < data.size(); i += sizeof(int32_t)) {
       int32_t value;

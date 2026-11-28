@@ -9,6 +9,8 @@
 #include <vector>
 #include <cassert>
 
+#define ESPDEPRECATED(message, version) [[deprecated(message)]]
+
 namespace esphome {
 template<typename T> T clamp(T value, T low, T high) { return std::min(high, std::max(low, value)); }
 namespace setup_priority { constexpr float AFTER_WIFI = 200; }
@@ -35,6 +37,7 @@ template <typename... Args> class CallbackManager<void(Args...)> {
 public:
   template <typename F> void add(F callback) { callbacks_.emplace_back(callback); }
   void call(Args... args) { for (auto &callback : callbacks_) callback(args...); }
+  size_t size() const { return callbacks_.size(); }
 private:
   std::vector<std::function<void(Args...)>> callbacks_;
 };
@@ -62,14 +65,6 @@ private:
   uint8_t bits_, channels_;
   uint32_t rate_;
 };
-inline int32_t unpack_audio_sample_to_q31(const uint8_t *data, size_t size) {
-  int32_t value = 0;
-  std::memcpy(&value, data, size);
-  return value;
-}
-inline void pack_q31_as_audio_sample(int32_t value, uint8_t *data, size_t size) {
-  std::memcpy(data, &value, size);
-}
 }
 namespace switch_ { class Switch { public: bool state{false}; }; }
 namespace api { class APIConnection { public: bool try_to_clear_buffer(bool) { return true; } }; }

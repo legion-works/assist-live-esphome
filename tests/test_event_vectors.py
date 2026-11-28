@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
     ],
 )
 def test_native_declarations_match_pinned_esphome(filename, signature):
-    assert version("esphome") == "2026.10.0"
+    assert version("esphome") == "2026.11.1"
     real = resources.files("esphome").joinpath("core", filename).read_text()
     shim = (ROOT / "tests/native/include/esphome/core" / filename).read_text()
     assert re.search(signature, real), "pinned ESPHome declaration changed"

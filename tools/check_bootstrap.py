@@ -4,6 +4,7 @@ import ipaddress
 import re
 import subprocess
 import sys
+from importlib.metadata import version
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -241,8 +242,9 @@ def check_template(name, local_path, test_device):
         f"{name}: component sources",
     )
     require(
-        template["esphome"] == {"name": "${test_device}"},
-        f"{name}: test device substitution",
+        template["esphome"]
+        == {"name": "${test_device}", "min_version": version("esphome")},
+        f"{name}: test device substitution and minimum ESPHome version",
     )
     require(
         isinstance(template["substitutions"], dict)
