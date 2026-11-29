@@ -22,9 +22,14 @@ int main(int argc, char **argv) {
   window.select("Moderately sensitive");
   assert(cutoff() == 176);
   window.take_change();
-  window.observe(100, true);
+  const bool started = window.observe(100, true);
   assert(cutoff() == 143 && "announcement must start reply window");
-  if (scenario == "window_start_end") {
+  if (scenario == "announcement_start_edge") {
+    assert(started && "the first observation reports an announcement start");
+    assert(!window.observe(200, true) && "continuing playback is not another start");
+    assert(!window.observe(500, false) && "the end is not a start");
+    assert(window.observe(600, true) && "new playback reports a start during the tail");
+  } else if (scenario == "window_start_end") {
     window.observe(500, false);
     window.observe(2000, false);
     assert(cutoff() == 143 && "keep low cutoff before the playback-end deadline");

@@ -255,7 +255,8 @@ The same occurs if the physical microphone does not supply 16 kHz, 32-bit stereo
 The component then starts and stops the physical microphone for VA and sends its audio directly, with no history.
 
 Privacy mute continues to send samples with the value 0. Each turn reports `pre_roll_ms` 0.
-A wake word during a reply stops the reply and starts a new turn without history, as with the wake sound on.
+Set `assist_live_reply_restart: 'true'` to let a named wake word restart a reply without history.
+A missing history buffer does not enable this option.
 The component counts the starts without history and gives the count in its configuration log.
 
 ## Device test

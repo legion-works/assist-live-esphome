@@ -63,9 +63,11 @@ With the window on, replies and announcements use the stock Very sensitive cutof
 Announcements include timer rings and device sounds.
 The current sensitivity applies again 2000 ms after playback ends, with checks at 25 ms intervals.
 
-With restart on, a named wake detection during a VA reply stops it and starts a new wake turn after VA goes to `IDLE`.
-The wait has a 500 ms limit. Stop, mute, and other busy-state decisions stay unchanged.
-During the wait, a wake word also stops a ringing timer as in the stock firmware. This cancels the pending turn.
+With restart on, a named wake word during the VA reply phase can restart a turn if an announcement is playing.
+VA must stop and the announcement must end. The wait for both has a 500 ms limit.
+`Stop` cancels the restart during that wait or the 300 ms interval for the wake sound.
+`Stop` cannot start a new turn in these cases. It can stop VA, an announcement, or a ringing timer.
+A wake word that stops a ringing timer during the wait also cancels the restart.
 
 Wake words in the middle of a reply usually give no detection in the current checks.
 With 2 s or more of reply left, the detector accepted 0 of 4 test cases.

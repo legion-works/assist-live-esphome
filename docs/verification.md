@@ -2569,3 +2569,10 @@ This check finds candidate firmware signatures. It does not identify which parti
 
 The compile check compares the ESPHome pin with the version in the build tree.
 It reports a missing version or names a version that does not agree with the pin.
+
+## Reply wake and microphone history host tests
+
+On ESPHome `2026.11.1`, the host test selection gave `72 passed`.
+The five new cases gave satisfactory results with unchanged firmware sources. Each test fault gave one failure in its new case.
+The cases check playback start edges, reply cancellation, history handoff, and a second reply wake.
+These checks did not build firmware or use a device.

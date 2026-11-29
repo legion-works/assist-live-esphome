@@ -39,6 +39,7 @@ def reply_wake_native(tmp_path_factory):
         "mute_during_window",
         "follow_up_listening",
         "announcement",
+        "announcement_start_edge",
         "overlapping_reply",
         "clock_wrap",
         "change_reasons",

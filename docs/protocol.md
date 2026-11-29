@@ -96,6 +96,10 @@ It occurs one time for each pipeline run, not for each microphone hardware start
 The component clears that guard at `voice_assistant.on_end`.
 An always-running wake microphone does not cause a boot-time `mic_open` event.
 
+With pre-roll, a disconnect can occur without `on_end`.
+The disconnect hook closes the command stream with or without a history buffer.
+The next run can then send a new `mic_open` event.
+
 The pinned ESPHome source sends command audio in `STREAMING_MICROPHONE` at lines 380 to 403.
 Its `state_` has `protected` access, and it has no public getter for that state.
 The public `on_start` callback comes from the deferred pipeline-start notification at line 785.

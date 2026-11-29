@@ -27,7 +27,7 @@ def condition_cpp(value):
     raise AssertionError(f"unsupported condition: {value}")
 
 
-def actions_cpp(actions):
+def actions_cpp(actions, *, scheduled=False):
     result = []
     for action in actions:
         key, value = next(iter(action.items()))
@@ -36,9 +36,9 @@ def actions_cpp(actions):
         elif key == "if":
             result.append(
                 f"if ({condition_cpp(value['condition'])}) {{"
-                + actions_cpp(value.get("then", []))
+                + actions_cpp(value.get("then", []), scheduled=scheduled)
                 + "} else {"
-                + actions_cpp(value.get("else", []))
+                + actions_cpp(value.get("else", []), scheduled=scheduled)
                 + "}"
             )
         elif key == "assist_live.emit_event":
@@ -46,7 +46,7 @@ def actions_cpp(actions):
         elif key == "voice_assistant.stop":
             result.append("va.stop();")
         elif key == "voice_assistant.start":
-            result.append("va.start();")
+            result.append(f"va.start([&]() {{ {value['wake_word']} }}());")
         elif key == "switch.turn_off":
             result.append(f"id({value['id']}).state = false;")
         elif key == "media_player.stop":
@@ -56,15 +56,17 @@ def actions_cpp(actions):
             if name == "play_sound":
                 result.append('events.push_back("chime");')
             else:
-                argument = "wake_word" if "wake_word" in value else ""
+                wake_arg = value.get("wake_word")
+                argument = f"[&]() {{ {wake_arg} }}()" if wake_arg is not None else ""
                 result.append(f"id({name}).execute({argument});")
         elif key == "delay":
             assert value == "300ms"
-            result.append("chime_wait();")
+            result.append("co_await Pause{300};" if scheduled else "now += 300;")
         elif key == "wait_until":
+            assert scheduled
             assert value["timeout"] == "500ms"
             condition = condition_cpp(value["condition"])
-            result.append(f"wait_for_idle([&]() {{ return {condition}; }});")
+            result.append(f"co_await Pause{{500, [&]() {{ return {condition}; }}}};")
         else:
             raise AssertionError(f"unsupported action: {action}")
     return "\n".join(result)
@@ -98,14 +100,16 @@ def reply_barge_native(tmp_path_factory):
         ("CANCEL_BODY", scripts["assist_live_cancel_reply_wake"]["then"]),
         ("ERROR_BODY", added),
     ):
-        source = source.replace(marker, actions_cpp(actions))
+        source = source.replace(
+            marker, actions_cpp(actions, scheduled=marker == "RESTART_BODY")
+        )
     path = tmp_path / "reply_barge.cpp"
     path.write_text(source)
     executable = str(tmp_path / "reply_barge")
     run(
         [
             compiler(),
-            "-std=c++17",
+            "-std=c++20",
             "-Wall",
             "-Wextra",
             "-Werror",
@@ -135,8 +139,12 @@ def reply_barge_native(tmp_path_factory):
         "pending_mute",
         "pending_error",
         "pending_timer",
+        "cancel_wait_then_new_wake",
+        "success_then_new_reply_wake",
         "chime",
+        "stop_at_chime_deadline",
         "stop_during_chime",
+        "stop_during_chime_then_new_reply_wake",
         "stop_during_chime_with_announcement",
         "stop_during_chime_with_timer",
         "timer_during_chime",

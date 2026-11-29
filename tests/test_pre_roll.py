@@ -230,16 +230,16 @@ def build_microphone_adapter(tmp_path, flags, audio_root):
 
 
 @pytest.fixture(scope="module")
-def disconnect_adapter(tmp_path_factory, native_audio_libs):
+def plain_microphone_adapter(tmp_path_factory, native_audio_libs):
     return build_microphone_adapter(
-        tmp_path_factory.mktemp("disconnect"), [], native_audio_libs
+        tmp_path_factory.mktemp("plain-microphone-adapter"), [], native_audio_libs
     )
 
 
 @pytest.mark.parametrize("mode", ["disconnect-buffered", "disconnect-fallback"])
-def test_native_reconnect_emits_mic_open(disconnect_adapter, mode, tmp_path):
+def test_native_reconnect_emits_mic_open(plain_microphone_adapter, mode, tmp_path):
     result = subprocess.run(
-        [disconnect_adapter, mode],
+        [plain_microphone_adapter, mode],
         cwd=tmp_path,
         capture_output=True,
         text=True,
@@ -248,6 +248,22 @@ def test_native_reconnect_emits_mic_open(disconnect_adapter, mode, tmp_path):
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "PASS disconnect and reconnect" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "mode", ["wake-after-reply-cancel", "history-before-live-catch-up"]
+)
+def test_native_ordinary_wake_replays_history(plain_microphone_adapter, mode, tmp_path):
+    result = subprocess.run(
+        [plain_microphone_adapter, mode],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"PASS {mode}\n" in result.stdout
 
 
 @pytest.mark.parametrize("diagnostics", [False, True])

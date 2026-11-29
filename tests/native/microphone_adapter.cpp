@@ -1031,6 +1031,71 @@ static void concurrent_receive_and_hooks() {
   std::cout << "PASS concurrent receive cycles=" << cycle << "\n";
 }
 
+static void ordinary_wake_replays_history(bool after_reply_cancel) {
+  PhysicalMicrophone physical;
+  physical.start();
+  switch_::Switch wake_sound;
+  TimingComponent parent;
+  voice_assistant::VoiceAssistant va;
+  voice_assistant::global_voice_assistant = &va;
+  TestMicrophone mic;
+  mic.set_source(&physical);
+  mic.set_wake_sound(&wake_sound);
+  mic.set_parent(&parent);
+  mic.set_length_ms(16);
+  mic.setup();
+  parent.set_pre_roll(&mic);
+  parent.setup();
+
+  if (after_reply_cancel) {
+    set_time(100);
+    va.running = true;
+    mic.capture_reply_wake();
+    va.running = false;
+    assert(mic.reply_wake_ready() && "a reply request must be pending before cancellation");
+    mic.clear();
+  }
+
+  std::vector<uint8_t> history(256 * sizeof(StereoFrame), 1);
+  std::vector<uint8_t> live(256 * sizeof(StereoFrame), 2);
+  std::vector<uint8_t> received;
+  mic.add_data_callback([&](const microphone::AudioCapture &capture) {
+    received.insert(received.end(), capture.data.begin(), capture.data.end());
+  });
+  physical.send(history);
+  set_time(200);
+  mic.wake_detected();
+  va.running = true;
+  mic.wake_started();
+  mic.start();
+  set_time(220);
+  parent.command_stream_start();
+  set_time(240);
+  mic.listening();
+  if (!after_reply_cancel) {
+    assert(parent.empty() && "mic_open must wait for history to be sent");
+    physical.send(live);
+  }
+  mic.loop();
+  assert(received == history && "the ordinary wake must send fresh history first");
+  if (!after_reply_cancel)
+    assert(mic.queued_frames() == 256 && "live frames must still be queued at history completion");
+  assert(!parent.empty() && "mic_open must not wait for the live queue to drain");
+  const auto event = parent.take();
+  assert(event.stage == Stage::MIC_OPEN && event.device_ms == 220);
+  assert(std::string(event.data).find("\"pre_roll_ms\":16") != std::string::npos);
+
+  if (!after_reply_cancel) {
+    advance_time(8);
+    mic.loop();
+    history.insert(history.end(), live.begin(), live.end());
+    assert(received == history && mic.queued_frames() == 0);
+  }
+  assert(parent.empty() && "there must be exactly one mic_open per turn");
+  mic.stop();
+  voice_assistant::global_voice_assistant = nullptr;
+}
+
 static void reconnect_emits_mic_open(bool allocation_fails) {
   PhysicalMicrophone physical;
   switch_::Switch wake_sound;
@@ -1073,6 +1138,12 @@ static void reconnect_emits_mic_open(bool allocation_fails) {
 }
 
 int main(int argc, char **argv) {
+  if (argc == 2 && (std::string(argv[1]) == "wake-after-reply-cancel" ||
+                    std::string(argv[1]) == "history-before-live-catch-up")) {
+    ordinary_wake_replays_history(std::string(argv[1]) == "wake-after-reply-cancel");
+    std::cout << "PASS " << argv[1] << '\n';
+    return 0;
+  }
   if (argc == 2 && (std::string(argv[1]) == "disconnect-buffered" ||
                     std::string(argv[1]) == "disconnect-fallback")) {
     reconnect_emits_mic_open(std::string(argv[1]) == "disconnect-fallback");
