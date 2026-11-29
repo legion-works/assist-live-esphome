@@ -2562,6 +2562,8 @@ These checks did not use a device.
 ## Release image and build version checks
 
 The source-only check reads the factory bootloader header at the offset for its microcontroller.
+It knows three layouts: ESP32-S3 at offset `0x0`, and ESP32 and ESP32-S2 at `0x1000`, all with the partition table at `0x8000`.
+A factory image for a different microcontroller, for example ESP32-C5 or ESP32-P4 with the bootloader at `0x2000`, gives no signature unless its file name identifies it.
 It examines the `0xC00` bytes of the partition table at `0x8000` and reads app headers at the offsets in the table.
 A candidate app and its bootloader must have the same microcontroller ID.
 The check names each file that it refuses.
@@ -2582,3 +2584,7 @@ These checks did not build firmware or use a device.
 The statement in [Dependency sources](#dependency-sources) applies to the initial example.
 In the current `examples/voice-pe.yaml`, the `assist_live` component reads `assist_live_server` as the timing server address.
 It uses `assist_live_hmac_key` to sign timing events. This HMAC key is not the integration-access token.
+
+## 2026-11-29 review follow-up: Stop during a reply restart and factory layouts
+
+A review found that the native tests send `Stop` to the wake handler directly. On the device, the stock Voice PE package keeps the `Stop` model off until 1 s after an announcement starts and turns it off when announcements end, so a spoken `Stop` is usually not detected while a reply restart waits. The README and `docs/pre-roll.md` now state this limit. The reply restart option stays off by default and on the household image. The release image section now names the three factory layouts that the checker knows.

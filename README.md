@@ -64,8 +64,11 @@ Announcements include timer rings and device sounds.
 The current sensitivity applies again 2000 ms after playback ends, with checks at 25 ms intervals.
 
 With restart on, a named wake word during the VA reply phase can restart a turn if an announcement is playing.
-VA must stop and the announcement must end. The wait for both has a 500 ms limit.
-`Stop` cancels the restart during that wait or the 300 ms interval for the wake sound.
+VA must stop and the announcement must end. The wait for the two has a 500 ms limit.
+
+If the handler gets a `Stop` detection during that wait or the 300 ms interval for the wake sound, it cancels the restart.
+The stock Voice PE package turns on the `Stop` model only 1 s after an announcement starts and turns it off when announcements end.
+Thus a spoken `Stop` is usually not detected during this wait or the wake sound, and the restart continues.
 `Stop` cannot start a new turn in these cases. It can stop VA, an announcement, or a ringing timer.
 A wake word that stops a ringing timer during the wait also cancels the restart.
 
