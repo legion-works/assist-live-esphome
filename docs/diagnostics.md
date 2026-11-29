@@ -71,6 +71,11 @@ Queue times refer only to the component queue, not the stock VA rings or network
 The frame-to-time conversion uses the component's 16 kHz measurements and integer milliseconds.
 Mute does not remove the count of historical frames sent before mute.
 
+If the history buffer is not available, the adapter reports completed turns.
+The `replay_gate_delay_ms` value is 0 when the listening hook runs and unknown if it does not run.
+The `first_live_queue_ms` value is 0 when the adapter sends live audio and unknown if it sends none.
+The `history_end_queue_ms` value is unknown. The other history and queue values are 0.
+
 Turn sensors default to `force_update: true` so equal results also supply history updates to Home Assistant.
 Binary states show the last result, not a turn counter.
 These are last-value entities, not a durable event queue.

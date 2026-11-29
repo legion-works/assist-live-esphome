@@ -2576,3 +2576,9 @@ On ESPHome `2026.11.1`, the host test selection gave `72 passed`.
 The five new cases gave satisfactory results with unchanged firmware sources. Each test fault gave one failure in its new case.
 The cases check playback start edges, reply cancellation, history handoff, and a second reply wake.
 These checks did not build firmware or use a device.
+
+## Example secrets: record correction (2026-11-29)
+
+The statement in [Dependency sources](#dependency-sources) applies to the initial example.
+In the current `examples/voice-pe.yaml`, the `assist_live` component reads `assist_live_server` as the timing server address.
+It uses `assist_live_hmac_key` to sign timing events. This HMAC key is not the integration-access token.

@@ -665,18 +665,36 @@ static void reply_restart_without_buffer() {
     }
     physical.send(data);
   };
-  for (bool late : {false, true}) {
+  enum class Restart { NORMAL, LATE, BEFORE_LISTENING };
+  for (auto restart : {Restart::NORMAL, Restart::LATE, Restart::BEFORE_LISTENING}) {
     mic.start();
     va.running = true;
     set_time(100);
+#ifdef USE_ASSIST_LIVE_DIAGNOSTICS
+    mic.begin_turn();
+    mic.listening();
+    received.clear();
+    feed(500);
+    assert(received.size() == 256);
+    TurnDiagnostics turn;
+    assert(!mic.take_diagnostics(turn) && "the live turn has not finished before reply capture");
+#endif
     mic.capture_reply_wake();
+#ifdef USE_ASSIST_LIVE_DIAGNOSTICS
+    assert(mic.take_diagnostics(turn) && "reply wake capture must finish the live turn");
+    assert(turn.values[PRE_ROLL_MS] == 0 && turn.values[REPLAY_GATE_DELAY_MS] == 0 &&
+           turn.passthrough && turn.values[FIRST_LIVE_QUEUE_MS] == 0);
+#endif
     assert(!mic.reply_wake_ready() && "busy VA cannot start the new turn");
     mic.stop();
     set_time(580);
     va.running = false;
     mic.finish_turn_if_idle();
+#ifdef USE_ASSIST_LIVE_DIAGNOSTICS
+    assert(!mic.take_diagnostics(turn) && "reply stop and idle must not finish the live turn again");
+#endif
     assert(mic.reply_wake_ready() && "idle VA can start the reply turn without the buffer");
-    if (late) {
+    if (restart == Restart::LATE) {
       // A turn without history has no detection-to-start limit.
       set_time(1130);
       assert(mic.reply_wake_ready());
@@ -691,6 +709,22 @@ static void reply_restart_without_buffer() {
     assert(mic.is_running());
     parent.command_stream_start();
     mic.begin_turn();
+    if (restart == Restart::BEFORE_LISTENING) {
+      assert(parent.take().stage == Stage::MIC_OPEN);
+      mic.finish_turn();
+#ifdef USE_ASSIST_LIVE_DIAGNOSTICS
+      assert(mic.take_diagnostics(turn) && "the restarted turn must have its own snapshot");
+      assert(turn.values[PRE_ROLL_MS] == 0 && std::isnan(turn.values[REPLAY_GATE_DELAY_MS]) &&
+             !turn.passthrough && std::isnan(turn.values[FIRST_LIVE_QUEUE_MS]) &&
+             "the restarted turn must not inherit the prior gate or direct delivery");
+#endif
+      va.running = false;
+      mic.stop();
+#ifdef USE_ASSIST_LIVE_DIAGNOSTICS
+      assert(!mic.take_diagnostics(turn) && "stop must not finish the restarted turn again");
+#endif
+      continue;
+    }
     mic.listening();
     received.clear();
     feed(1000);
@@ -702,6 +736,10 @@ static void reply_restart_without_buffer() {
     va.running = false;
     parent.command_stream_end();
     mic.stop();
+#ifdef USE_ASSIST_LIVE_DIAGNOSTICS
+    assert(mic.take_diagnostics(turn) && turn.values[REPLAY_GATE_DELAY_MS] == 0 && turn.passthrough);
+    assert(!mic.take_diagnostics(turn));
+#endif
     assert(!mic.reply_wake_ready() && "no request stays after the turn stop");
   }
   va.running = true;
@@ -1137,6 +1175,88 @@ static void reconnect_emits_mic_open(bool allocation_fails) {
   std::cout << "PASS disconnect and reconnect\n";
 }
 
+#ifdef USE_ASSIST_LIVE_DIAGNOSTICS
+static void unarmed_turn_diagnostics(bool allocation_fails) {
+  PhysicalMicrophone physical;
+  switch_::Switch wake_sound;
+  AssistLiveComponent parent;
+  voice_assistant::VoiceAssistant va;
+  voice_assistant::global_voice_assistant = &va;
+  PreRollMicrophone mic;
+  mic.set_source(&physical);
+  mic.set_wake_sound(&wake_sound);
+  mic.set_parent(&parent);
+  test_allocation_fails = allocation_fails;
+  mic.setup();
+  test_allocation_fails = false;
+  size_t bytes_delivered = 0;
+  mic.add_data_callback([&](const microphone::AudioCapture &capture) { bytes_delivered += capture.data.size(); });
+
+  va.running = true;
+  mic.start();
+  set_time(100);
+  mic.begin_turn();
+  mic.listening();
+  std::array<uint8_t, sizeof(StereoFrame)> input{};
+  allocations = 0;
+  count_allocations = true;
+  physical.send(input);
+  count_allocations = false;
+  assert(allocations == 0 && bytes_delivered == input.size() && "direct audio must not allocate");
+  TurnDiagnostics turn;
+  assert(!mic.take_diagnostics(turn) && "snapshots describe completed turns only");
+  mic.clear();
+  mic.finish_turn();
+  assert(mic.take_diagnostics(turn) && "a completed direct turn must produce a snapshot even without history");
+  assert(turn.values[REPLAY_GATE_DELAY_MS] == 0 && "an unarmed turn reached the listening gate");
+  assert(turn.passthrough && turn.values[FIRST_LIVE_QUEUE_MS] == 0 && "direct audio bypassed the queue");
+  for (const auto field : {PRE_ROLL_MS, HISTORY_TRIMMED_MS, OVERFLOWS, DROPPED_MS, TURN_END_QUEUE_MS})
+    assert(turn.values[field] == 0 && "no history or queue use in a direct turn");
+  assert(allocation_fails ? std::isnan(turn.values[HISTORY_END_QUEUE_MS]) : turn.values[HISTORY_END_QUEUE_MS] == 0);
+  assert(turn.expired_gates == 0);
+  assert(!mic.take_diagnostics(turn) && "finish after clear must not produce a duplicate snapshot");
+
+  physical.send(input);
+  mic.begin_turn();
+  mic.listening();
+  physical.send({});
+  mic.finish_turn();
+  assert(mic.take_diagnostics(turn) && turn.values[REPLAY_GATE_DELAY_MS] == 0);
+  assert(!turn.passthrough && std::isnan(turn.values[FIRST_LIVE_QUEUE_MS]) &&
+         "neither inter-turn audio nor an empty block is a direct delivery in this turn");
+
+  mic.begin_turn();
+  mic.finish_turn();
+  assert(mic.take_diagnostics(turn) && std::isnan(turn.values[REPLAY_GATE_DELAY_MS]) &&
+         "a turn that ends before listening has no gate measurement");
+  if (allocation_fails) {
+    mic.start();
+    mic.begin_turn();
+    mic.listening();
+    physical.send(input);
+    mic.stop();
+    assert(!mic.take_diagnostics(turn) && "one listener remains after the first Stop");
+    mic.stop();
+    assert(mic.take_diagnostics(turn) && "the last listener Stop must finish the turn");
+    assert(turn.values[PRE_ROLL_MS] == 0 && turn.values[REPLAY_GATE_DELAY_MS] == 0 &&
+           turn.passthrough && turn.values[FIRST_LIVE_QUEUE_MS] == 0);
+    mic.finish_turn();
+    assert(!mic.take_diagnostics(turn) && "finish after Stop must not produce a duplicate snapshot");
+
+    mic.start();
+    mic.begin_turn();
+    mic.stop();
+    assert(mic.take_diagnostics(turn) && "the next Stop must produce a fresh snapshot");
+    assert(turn.values[PRE_ROLL_MS] == 0 && std::isnan(turn.values[REPLAY_GATE_DELAY_MS]) &&
+           !turn.passthrough && std::isnan(turn.values[FIRST_LIVE_QUEUE_MS]) &&
+           "the next turn must not inherit the prior gate or direct delivery");
+    assert(!mic.take_diagnostics(turn));
+  }
+  mic.stop();
+  voice_assistant::global_voice_assistant = nullptr;
+}
+#endif
+
 int main(int argc, char **argv) {
   if (argc == 2 && (std::string(argv[1]) == "wake-after-reply-cancel" ||
                     std::string(argv[1]) == "history-before-live-catch-up")) {
@@ -1153,6 +1273,14 @@ int main(int argc, char **argv) {
     concurrent_receive_and_hooks();
     return 0;
   }
+#ifdef USE_ASSIST_LIVE_DIAGNOSTICS
+  if (argc == 2 && std::string(argv[1]) == "unarmed-diagnostics") {
+    unarmed_turn_diagnostics(false);
+    unarmed_turn_diagnostics(true);
+    std::cout << "PASS unarmed turn diagnostics with and without buffer\n";
+    return 0;
+  }
+#endif
   allocation_failure_passes_audio_through();
   wrong_format_passes_audio_through();
   reply_restart_without_buffer();

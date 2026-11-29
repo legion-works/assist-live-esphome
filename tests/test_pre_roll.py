@@ -282,6 +282,10 @@ def test_native_microphone_adapter_callback_allocations(
             "-DUSE_VOICE_ASSISTANT_MICROPHONE_BUFFER_STATE",
         ]
     executable = build_microphone_adapter(tmp_path, flags, native_audio_libs)
+    if diagnostics:
+        assert "PASS unarmed turn diagnostics with and without buffer" in run(
+            [executable, "unarmed-diagnostics"]
+        )
     output = run([executable])
     assert "PASS microphone adapter" in output
     for line in (

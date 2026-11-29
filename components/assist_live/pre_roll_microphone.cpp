@@ -67,8 +67,12 @@ void PreRollMicrophone::receive_(const microphone::AudioCapture &capture) {
   LockGuard lock(mutex_);
   update_mute_();
   if (!buffer_) {
-    if (listeners_ != 0)
+    if (listeners_ != 0) {
       deliver_(capture);
+#ifdef USE_ASSIST_LIVE_DIAGNOSTICS
+      direct_delivery_ |= turn_active_ && !data.empty();
+#endif
+    }
     return;
   }
   const bool idle = !turn_active_ && !arm_pending_;
@@ -173,14 +177,16 @@ void PreRollMicrophone::wake_started() {
 
 void PreRollMicrophone::begin_turn() {
   LockGuard lock(mutex_);
-  if (!buffer_ || turn_active_)
+  if (turn_active_)
     return;
   update_mute_();
   turn_active_ = true;
   arm_pending_ = wake_bound_ = arm_expired_ = false;
   arm_to_start_ms_ = last_pre_roll_ms_ = 0;
-  buffer_->start(AssistLiveComponent::monotonic_ms(), true);
-  buffer_->listen();
+  if (buffer_) {
+    buffer_->start(AssistLiveComponent::monotonic_ms(), true);
+    buffer_->listen();
+  }
   passthrough_ = true;
 }
 
@@ -307,14 +313,22 @@ void PreRollMicrophone::stop() {
 void PreRollMicrophone::finish_turn() {
   {
     LockGuard lock(mutex_);
-    if (!buffer_ || !turn_active_)
+    if (!turn_active_)
       return;
-    last_pre_roll_ms_ = replay_gate_ms_ ? buffer_->pre_roll_ms() : 0;
-    log_turn_();
+    if (buffer_) {
+      last_pre_roll_ms_ = replay_gate_ms_ ? buffer_->pre_roll_ms() : 0;
+      log_turn_();
 #ifdef USE_ASSIST_LIVE_DIAGNOSTICS
-    diagnostics_.finish_turn(*buffer_, arm_to_start_ms_, arm_expired_, replay_gate_ms_.has_value());
+      diagnostics_.finish_turn(*buffer_, arm_to_start_ms_, arm_expired_, replay_gate_ms_.has_value());
 #endif
-    buffer_->reset_turn();
+      buffer_->reset_turn();
+    }
+#ifdef USE_ASSIST_LIVE_DIAGNOSTICS
+    else {
+      diagnostics_.finish_turn_without_buffer(replay_gate_ms_.has_value(), direct_delivery_);
+      direct_delivery_ = false;
+    }
+#endif
     replay_gate_ms_.reset();
     turn_active_ = wake_bound_ = arm_pending_ = passthrough_ = false;
     fast_loop_.stop();
@@ -336,9 +350,6 @@ bool PreRollMicrophone::turn_active() {
 
 void PreRollMicrophone::clear() {
   finish_turn();
-  // A disconnect can omit on_end. Without the buffer, finish_turn does not close the stream.
-  if (!buffer_)
-    parent_->command_stream_end();
   LockGuard lock(mutex_);
   if (buffer_)
     buffer_->stop();

@@ -38,6 +38,15 @@ public:
     turn_.passthrough = buffer.passthrough_reached();
     pending_ = true;
   }
+  void finish_turn_without_buffer(bool gate_reached, bool direct_delivery) {
+    turn_.values.fill(0.0f);
+    turn_.values[REPLAY_GATE_DELAY_MS] = gate_reached ? 0.0f : NAN;
+    turn_.values[FIRST_LIVE_QUEUE_MS] = direct_delivery ? 0.0f : NAN;
+    turn_.values[HISTORY_END_QUEUE_MS] = NAN;
+    turn_.expired_gates = expired_gates_;
+    turn_.passthrough = direct_delivery;
+    pending_ = true;
+  }
   bool take_turn(TurnDiagnostics &turn) {
     if (!pending_)
       return false;

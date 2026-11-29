@@ -80,6 +80,7 @@ protected:
   bool privacy_mute_{false}, effective_mute_{false}, passthrough_{false};
 #ifdef USE_ASSIST_LIVE_DIAGNOSTICS
   DiagnosticState diagnostics_;
+  bool direct_delivery_{false};
 #endif
 };
 }
