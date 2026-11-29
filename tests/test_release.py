@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tarfile
 import zipfile
+from hashlib import md5
 from pathlib import Path
 
 import pytest
@@ -44,18 +45,33 @@ def test_renamed_image_is_refused(tmp_path: Path, magic: bytes) -> None:
 
 
 @pytest.mark.parametrize(
-    "boot_offset,segments,chip_id,refused",
+    "boot_offset,segments,chip_id,app_chip_id,refused",
     [
-        (0, 3, 9, True),
-        (0x1000, 3, 0, True),
-        (0x1000, 3, 2, True),
-        (0x1000, 0, 0, False),
-        (0x1000, 17, 0, False),
+        (0, 3, 9, 9, True),
+        (0x1000, 3, 0, 0, True),
+        (0x1000, 3, 2, 2, True),
+        (0x1000, 0, 0, 0, False),
+        (0x1000, 17, 0, 0, False),
+        (0x1000, 3, 9, 9, False),
+        (0x1000, 3, 0, 2, False),
     ],
-    ids=["esp32-s3", "esp32", "esp32-s2", "zero-segments", "too-many-segments"],
+    ids=[
+        "esp32-s3",
+        "esp32",
+        "esp32-s2",
+        "zero-segments",
+        "too-many-segments",
+        "wrong-chip-offset",
+        "wrong-app-chip",
+    ],
 )
 def test_renamed_factory_image_checks_boot_header(
-    tmp_path: Path, boot_offset: int, segments: int, chip_id: int, refused: bool
+    tmp_path: Path,
+    boot_offset: int,
+    segments: int,
+    chip_id: int,
+    app_chip_id: int,
+    refused: bool,
 ) -> None:
     from tools.check_release import check_release
 
@@ -64,11 +80,103 @@ def test_renamed_factory_image_checks_boot_header(
     struct.pack_into(
         "<HBBII16sI", image, 0x8000, 0x50AA, 0, 0, 0x10000, 0x100000, b"app", 0
     )
-    struct.pack_into("<BB10xH10x", image, 0x10000, 0xE9, 3, chip_id)
+    struct.pack_into("<BB10xH10x", image, 0x10000, 0xE9, 3, app_chip_id)
     path = tmp_path / "firmware.txt"
     path.write_bytes(image)
     expected = [f"{path.name}: compiled image magic"] if refused else []
     assert check_release([path]) == expected
+
+
+@pytest.mark.parametrize(
+    "table_offset,table_magic,app_offset,detected",
+    [
+        (0x8000, 0x50AA, 0x20000, True),
+        (0x8020, 0x50AA, 0x20000, False),
+        (0x8000, 0x0000, 0x20000, False),
+        (0x8000, 0x50AA, 0x30000, False),
+    ],
+    ids=["exact-layout", "wrong-table-offset", "wrong-table-magic", "wrong-app-offset"],
+)
+def test_s3_factory_layout(
+    table_offset: int, table_magic: int, app_offset: int, detected: bool
+) -> None:
+    from tools.check_release import merged_esp_image
+
+    image = bytearray(b"\xff" * (0x20000 + 24))
+    struct.pack_into("<BB10xH10x", image, 0, 0xE9, 3, 9)
+    struct.pack_into(
+        "<HBBII16sI",
+        image,
+        table_offset,
+        table_magic,
+        0,
+        0,
+        app_offset,
+        0x100000,
+        b"app",
+        0,
+    )
+    struct.pack_into("<BB10xH10x", image, 0x20000, 0xE9, 3, 9)
+    assert merged_esp_image(bytes(image)) is detected
+
+
+@pytest.fixture
+def voice_pe_image() -> bytes:
+    image = bytearray(b"\xff" * (0x10000 + 24))
+    header = struct.pack("<BB10xH10x", 0xE9, 3, 9)
+    image[:24] = image[0x10000:] = header
+    entries = b"".join(
+        struct.pack("<HBBII16sI", 0x50AA, kind, subtype, offset, size, name, 0)
+        for kind, subtype, offset, size, name in (
+            (1, 2, 0x9000, 0x4000, b"nvs"),
+            (1, 0, 0xD000, 0x2000, b"otadata"),
+            (0, 0x10, 0x10000, 0x7C0000, b"ota_0"),
+            (0, 0x11, 0x7D0000, 0x7C0000, b"ota_1"),
+        )
+    )
+    footer = b"\xeb\xeb" + b"\xff" * 14 + md5(entries, usedforsecurity=False).digest()
+    table = entries + footer
+    image[0x8000 : 0x8000 + len(table)] = table
+    return bytes(image)
+
+
+@pytest.mark.parametrize(
+    "prefix_size,file_size,detected",
+    [
+        (0x8C00, 0x10018, True),
+        (0x805F, 0x10018, False),
+        (0x8C00, 0x10017, False),
+    ],
+    ids=["ota-app", "partial-app-entry", "short-app-header"],
+)
+def test_voice_pe_factory_stream(
+    voice_pe_image: bytes, prefix_size: int, file_size: int, detected: bool
+) -> None:
+    from tools.check_release import merged_esp_image
+
+    stream = io.BytesIO(voice_pe_image[:file_size])
+    assert merged_esp_image(stream.read(prefix_size), stream) is detected
+
+
+@pytest.mark.parametrize(
+    "table_offset,detected",
+    [(0x8BE0, True), (0x8C00, False)],
+    ids=["last-entry", "first-outside-entry"],
+)
+def test_factory_scan_stays_within_partition_table(
+    table_offset: int, detected: bool
+) -> None:
+    from tools.check_release import merged_esp_image
+
+    data_entry = struct.pack("<HBBII16sI", 0x50AA, 1, 2, 0x9000, 0x1000, b"nvs", 0)
+    app_entry = struct.pack("<HBBII16sI", 0x50AA, 0, 0x10, 0x10000, 0x1000, b"ota_0", 0)
+    image = bytearray(b"\xff" * (0x10000 + 24))
+    image[0x8000:table_offset] = data_entry * ((table_offset - 0x8000) // 32)
+    image[table_offset : table_offset + 32] = app_entry
+    for offset in (0x1000, 0x10000):
+        struct.pack_into("<BB10xH10x", image, offset, 0xE9, 3, 0)
+    stream = io.BytesIO(image)
+    assert merged_esp_image(stream.read(0x9000), stream) is detected
 
 
 @pytest.mark.parametrize("archive_type", ["tar", "zip"])
@@ -913,6 +1021,9 @@ def component_versions(tmp_path):
         "CMAKE_CACHE_MINOR_VERSION:INTERNAL=30\n"
         "CMAKE_CACHE_PATCH_VERSION:INTERNAL=2\n"
     )
+    version_header = tmp_path / "src/esphome/core/version.h"
+    version_header.parent.mkdir(parents=True)
+    version_header.write_text('#pragma once\n#define ESPHOME_VERSION "2026.11.1"\n')
 
 
 @pytest.mark.parametrize("offset", [0, 4096])
@@ -950,6 +1061,33 @@ def test_compile_checks_component_versions(tmp_path, change):
         ]
     else:
         assert errors
+
+
+@pytest.mark.parametrize(
+    "version,expected",
+    [
+        ("2026.11.1", []),
+        (
+            "2026.11.2",
+            ["ESPHome version mismatch: expected 2026.11.1, found 2026.11.2"],
+        ),
+        (None, ["cannot read built ESPHome version: src/esphome/core/version.h"]),
+    ],
+    ids=["matching", "mismatch", "missing"],
+)
+def test_compile_checks_esphome_version_in_build_root(tmp_path, version, expected):
+    from tools.check_release import check_log
+
+    header = tmp_path / "src/esphome/core/version.h"
+    if version is None:
+        header.unlink()
+    else:
+        header.write_text(f'#pragma once\n#define ESPHOME_VERSION "{version}"\n')
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    log = logs / "compile.log"
+    log.write_text("INFO ESPHome 2026.11.1\nINFO Successfully compiled program.\n")
+    assert check_log(log, compile_log=True, build_root=tmp_path) == expected
 
 
 CI_CMAKE_DEPRECATIONS = (

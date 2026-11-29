@@ -10,6 +10,7 @@ import struct
 import subprocess
 import tarfile
 import tempfile
+import tomllib
 import zipfile
 import zlib
 from collections.abc import Callable, Mapping
@@ -56,8 +57,7 @@ TAR_PAX_RECORD_BYTES = 64
 # headers. For `extra` fields, its work increases as the square of the count.
 TAR_HEADER_CHAIN_LIMIT = 16
 ZIP_EXTRA_FIELD_LIMIT = 64
-# The merged-image check reads the partition table, which ends at 0x9000.
-PREFIX_BYTES = 0x9000
+PARTITION_TABLE_END = 0x8C00
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 WARNING_LEVEL = re.compile(
     r"^\s*(?:(?:\[[0-9TZ:.,+ -]+\]|[0-9TZ:.,+ -]+)\s*)?(WARNING\b.*)$"
@@ -254,6 +254,31 @@ def check_component_versions(build_root: Path) -> list[str]:
     return failures
 
 
+def check_esphome_version(build_root: Path) -> list[str]:
+    try:
+        with (ROOT / "pyproject.toml").open("rb") as stream:
+            dependencies = tomllib.load(stream)["dependency-groups"]["dev"]
+        [expected] = [
+            match[1]
+            for pin in dependencies
+            if (match := re.fullmatch(r"esphome==(\d+\.\d+\.\d+)", pin))
+        ]
+    except (OSError, ValueError, KeyError, TypeError):
+        return ["cannot read ESPHome pin: pyproject.toml"]
+
+    header = "src/esphome/core/version.h"
+    try:
+        [actual] = re.findall(
+            r'(?m)^#define ESPHOME_VERSION "([^"\s]+)"$',
+            (build_root / header).read_text(),
+        )
+    except (OSError, ValueError):
+        return [f"cannot read built ESPHome version: {header}"]
+    if actual != expected:
+        return [f"ESPHome version mismatch: expected {expected}, found {actual}"]
+    return []
+
+
 def cmake_warning_is_baselined(header: str, message: str) -> bool:
     warning = CMAKE_WARNING.fullmatch(header)
     if warning is None:
@@ -291,9 +316,18 @@ def esp_image_header(data: bytes, offset: int = 0) -> bool:
 
 def merged_esp_image(data: bytes, stream: IO[bytes] | None = None) -> bool:
     """Find a factory image. With a stream, data is only the file prefix."""
-    if not esp_image_header(data, 0x1000):
+    boot_chips = set()
+    for boot_offset, chip_ids in ((0, {9}), (0x1000, {0, 2})):
+        if esp_image_header(data, boot_offset):
+            chip_id = int.from_bytes(
+                data[boot_offset + 12 : boot_offset + 14], "little"
+            )
+            if chip_id in chip_ids:
+                boot_chips.add(chip_id)
+    if not boot_chips:
         return False
-    for offset in range(0x8000, min(len(data), 0x9000) - 31, 32):
+    # This scan finds candidate firmware signatures, not the boot partition.
+    for offset in range(0x8000, min(len(data), PARTITION_TABLE_END) - 31, 32):
         entry = data[offset : offset + 32]
         if entry[:2] != b"\xaa\x50":
             break
@@ -305,7 +339,8 @@ def merged_esp_image(data: bytes, stream: IO[bytes] | None = None) -> bool:
         else:
             stream.seek(app_offset)
             header = stream.read(24)
-        if esp_image_header(header):
+        app_chip = int.from_bytes(header[12:14], "little")
+        if esp_image_header(header) and app_chip in boot_chips:
             return True
     return False
 
@@ -866,11 +901,11 @@ def check_content(
     if Path(name).suffix.lower() in COMPILED_SUFFIXES:
         failures.append(f"{name}: compiled artifact suffix")
     stream.seek(0)
-    prefix = stream.read(PREFIX_BYTES)
+    prefix = stream.read(PARTITION_TABLE_END)
     if (
         prefix.startswith((b"\x7fELF", b"UF2\n"))
-        or esp_image_header(prefix)
         or merged_esp_image(prefix, stream)
+        or esp_image_header(prefix)
     ):
         failures.append(f"{name}: compiled image magic")
     # Python 3.12 zipfile.is_zipfile does not restore the stream position.
@@ -968,14 +1003,16 @@ def check_log(
         text = ANSI.sub("", path.read_text())
     except (OSError, UnicodeError):
         return ["unreadable log"]
+    build_root = build_root or path.parent
     failures = (
-        check_component_versions(build_root or path.parent)
+        check_component_versions(build_root)
         if compile_log or re.search(r"(?m)^\s*CMake (?:Deprecation )?Warning\b", text)
         else []
     )
     if compile_log:
+        failures.extend(check_esphome_version(build_root))
         try:
-            executable, version = read_build_cmake(build_root or path.parent)
+            executable, version = read_build_cmake(build_root)
             if version != CMAKE_VERSION:
                 failures.append(
                     f"CMake toolchain mismatch: path={executable} version={version}; "

@@ -2558,3 +2558,14 @@ The pre-roll adapter uses `AudioCapture` to send live PCM without a copy. It sen
 The unit and native tests gave `351 passed` on Python 3.12 and on Python 3.14.
 The UDP and WebSocket configurations and all four firmware builds gave no new warnings.
 These checks did not use a device.
+
+## Release image and build version checks
+
+The source-only check reads the factory bootloader header at the offset for its microcontroller.
+It examines the `0xC00` bytes of the partition table at `0x8000` and reads app headers at the offsets in the table.
+A candidate app and its bootloader must have the same microcontroller ID.
+The check names each file that it refuses.
+This check finds candidate firmware signatures. It does not identify which partition boots.
+
+The compile check compares the ESPHome pin with the version in the build tree.
+It reports a missing version or names a version that does not agree with the pin.
