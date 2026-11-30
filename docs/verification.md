@@ -2588,3 +2588,11 @@ It uses `assist_live_hmac_key` to sign timing events. This HMAC key is not the i
 ## 2026-11-29 review follow-up: Stop during a reply restart and factory layouts
 
 A review found that the native tests send `Stop` to the wake handler directly. On the device, the stock Voice PE package keeps the `Stop` model off until 1 s after an announcement starts and turns it off when announcements end, so a spoken `Stop` is usually not detected while a reply restart waits. The README and `docs/pre-roll.md` now state this limit. The reply restart option stays off by default and on the household image. The release image section now names the three factory layouts that the checker knows.
+
+## Release and microphone regression checks
+
+The release tests check a changed ESPHome pin, conflicting version definitions, and a data partition with an app image header.
+The microphone test supplies PCM and then supplies an empty buffer in the same fallback turn.
+The completed turn keeps `passthrough_reached` and `first_live_queue_ms`.
+Each fault caused a test failure in an isolated copy. The production code did not change.
+The release and pre-roll test files gave `173 passed` with unchanged production code.

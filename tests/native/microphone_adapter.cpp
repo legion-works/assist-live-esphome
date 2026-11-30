@@ -1203,13 +1203,16 @@ static void unarmed_turn_diagnostics(bool allocation_fails) {
   physical.send(input);
   count_allocations = false;
   assert(allocations == 0 && bytes_delivered == input.size() && "direct audio must not allocate");
+  if (allocation_fails)
+    physical.send({});
   TurnDiagnostics turn;
   assert(!mic.take_diagnostics(turn) && "snapshots describe completed turns only");
   mic.clear();
   mic.finish_turn();
   assert(mic.take_diagnostics(turn) && "a completed direct turn must produce a snapshot even without history");
   assert(turn.values[REPLAY_GATE_DELAY_MS] == 0 && "an unarmed turn reached the listening gate");
-  assert(turn.passthrough && turn.values[FIRST_LIVE_QUEUE_MS] == 0 && "direct audio bypassed the queue");
+  assert(turn.passthrough && turn.values[FIRST_LIVE_QUEUE_MS] == 0 &&
+         "direct delivery stays recorded after an empty block in fallback");
   for (const auto field : {PRE_ROLL_MS, HISTORY_TRIMMED_MS, OVERFLOWS, DROPPED_MS, TURN_END_QUEUE_MS})
     assert(turn.values[field] == 0 && "no history or queue use in a direct turn");
   assert(allocation_fails ? std::isnan(turn.values[HISTORY_END_QUEUE_MS]) : turn.values[HISTORY_END_QUEUE_MS] == 0);

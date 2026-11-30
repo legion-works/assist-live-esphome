@@ -179,6 +179,21 @@ def test_factory_scan_stays_within_partition_table(
     assert merged_esp_image(stream.read(0x9000), stream) is detected
 
 
+def test_factory_scan_ignores_image_header_in_data_partition() -> None:
+    from tools.check_release import merged_esp_image
+
+    image = bytearray(b"\xff" * (0x10000 + 24))
+    for offset in (0x1000, 0x10000):
+        struct.pack_into("<BB10xH10x", image, offset, 0xE9, 3, 0)
+    struct.pack_into(
+        "<HBBII16sI", image, 0x8000, 0x50AA, 1, 2, 0x10000, 0x1000, b"nvs", 0
+    )
+
+    assert not merged_esp_image(bytes(image))
+    stream = io.BytesIO(image)
+    assert not merged_esp_image(stream.read(0x9000), stream)
+
+
 @pytest.mark.parametrize("archive_type", ["tar", "zip"])
 @pytest.mark.parametrize(
     "name,content,reason",
@@ -1088,6 +1103,43 @@ def test_compile_checks_esphome_version_in_build_root(tmp_path, version, expecte
     log = logs / "compile.log"
     log.write_text("INFO ESPHome 2026.11.1\nINFO Successfully compiled program.\n")
     assert check_log(log, compile_log=True, build_root=tmp_path) == expected
+
+
+def test_compile_uses_changed_esphome_project_pin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tools import check_release
+
+    monkeypatch.setattr(check_release, "ROOT", tmp_path)
+    (tmp_path / "pyproject.toml").write_text(
+        '[dependency-groups]\ndev = ["esphome==2027.2.3"]\n'
+    )
+    log = tmp_path / "compile.log"
+    log.write_text("INFO Successfully compiled program.\n")
+    header = tmp_path / "src/esphome/core/version.h"
+    prior_header = header.read_text()
+    header.write_text('#pragma once\n#define ESPHOME_VERSION "2027.2.3"\n')
+    assert check_release.check_log(log, compile_log=True) == []
+
+    header.write_text(prior_header)
+    assert check_release.check_log(log, compile_log=True) == [
+        "ESPHome version mismatch: expected 2027.2.3, found 2026.11.1"
+    ]
+
+
+def test_compile_refuses_conflicting_esphome_version_definitions(
+    tmp_path: Path,
+) -> None:
+    from tools.check_release import check_log
+
+    header = tmp_path / "src/esphome/core/version.h"
+    with header.open("a") as stream:
+        stream.write('#define ESPHOME_VERSION "2026.11.2"\n')
+    log = tmp_path / "compile.log"
+    log.write_text("INFO Successfully compiled program.\n")
+    assert check_log(log, compile_log=True) == [
+        "cannot read built ESPHome version: src/esphome/core/version.h"
+    ]
 
 
 CI_CMAKE_DEPRECATIONS = (
