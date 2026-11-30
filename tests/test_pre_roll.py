@@ -87,6 +87,22 @@ def test_wake_chime_hold_refuses_a_lookback_outside_ring_capacity():
         validate(config)
 
 
+@pytest.mark.parametrize("value", [None, 0, 125, 1000, -1, 1001, 1.5])
+def test_wake_sound_mute_delay_range(value):
+    from esphome import config_validation as cv
+
+    config = component_config()
+    pre_roll = config["pre_roll"]
+    if value is not None:
+        pre_roll["wake_sound_mute_delay_ms"] = value
+    if value in (-1, 1001, 1.5):
+        with pytest.raises(cv.Invalid, match="wake_sound_mute_delay_ms"):
+            validate(config)
+    else:
+        expected = 300 if value is None else value
+        assert validate(config)["pre_roll"]["wake_sound_mute_delay_ms"] == expected
+
+
 @pytest.mark.parametrize("change", ["third", "channel", "id", "gain"])
 def test_final_validation_refuses_stock_source_drift_without_partial_rewrite(change):
     import copy
@@ -296,6 +312,8 @@ def chime_microphone_adapter(tmp_path_factory, native_audio_libs):
     "mode",
     [
         "window",
+        "shifted",
+        "stalled",
         "idle-late",
         "tail",
         "timeout",
@@ -320,9 +338,22 @@ def test_native_wake_chime_hold(chime_microphone_adapter, mode, tmp_path):
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert f"PASS chime-{mode}\n" in result.stdout
-    if mode in ("window", "idle-late", "tail", "limit", "timeout", "no-announcement"):
+    if mode in (
+        "window",
+        "idle-late",
+        "tail",
+        "limit",
+        "timeout",
+        "no-announcement",
+        "shifted",
+    ):
         assert (
             f"chime_not_heard={int(mode in ('timeout', 'no-announcement'))}"
+            in result.stdout
+        )
+    if mode in ("window", "shifted"):
+        assert (
+            f"wake_sound_mute_delay_ms={300 if mode == 'shifted' else 0}"
             in result.stdout
         )
 

@@ -161,6 +161,9 @@ PRE_ROLL_SCHEMA = cv.All(
             cv.Optional("length_ms", default=200): cv.int_range(min=1, max=1000),
             cv.Optional("buffer_feedback", default=False): cv.boolean,
             cv.Optional("wake_sound_mute", default=False): cv.boolean,
+            cv.Optional("wake_sound_mute_delay_ms", default=300): cv.int_range(
+                min=0, max=1000
+            ),
             cv.Optional("announcement_speaker"): cv.use_id(speaker.Speaker),
             cv.Optional("announcement_player"): cv.use_id(media_player.MediaPlayer),
         }
@@ -396,6 +399,9 @@ async def to_code(config):
         cg.add(mic.set_wake_sound(await cg.get_variable(pre_roll["wake_sound"])))
         if pre_roll["wake_sound_mute"]:
             cg.add_define("USE_ASSIST_LIVE_WAKE_SOUND_MUTE")
+            cg.add(
+                mic.set_wake_sound_mute_delay_ms(pre_roll["wake_sound_mute_delay_ms"])
+            )
             cg.add(
                 mic.set_announcement_speaker(
                     await cg.get_variable(pre_roll["announcement_speaker"])

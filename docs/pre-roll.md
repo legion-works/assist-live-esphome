@@ -105,6 +105,7 @@ The wake sound mute option is off by default. To enable it with the stock Voice 
 assist_live:
   pre_roll:
     wake_sound_mute: true
+    wake_sound_mute_delay_ms: 300
     buffer_feedback: true
     announcement_speaker: announcement_resampling_speaker
     announcement_player: external_media_player
@@ -118,23 +119,35 @@ If the hold buffer is not available, the handler uses the stock 300 ms wait.
 
 The component holds the lookback and new microphone audio. It sends no audio to VA during this hold.
 Speaker callbacks give the start and end times of the sound.
+
 The hold waits for `ANNOUNCING` to start and stop.
 It then waits for 60 ms with no speaker callback. Each new speaker callback restarts this interval.
+The newest microphone sample must be at or after the end of the mute interval before release.
 
-The component sets each PCM sample to `0` from 20 ms before the sound to 120 ms after it.
-It sends all other samples without change. It uses the usual replay rate to send the held audio.
-If the hold ends after the replay gate, it adds the time from the gate to the end of the hold.
+The microphone stream can receive the sound after the speaker reports it.
+`wake_sound_mute_delay_ms` moves the mute interval to correct for this difference.
+Use an integer from 0 to 1000 ms. The default is 300 ms. Use 0 for the unshifted interval.
+The component adds this value to the speaker start and end times.
+It sets each PCM sample to `0` from 20 ms before the adjusted start to 120 ms after the adjusted end.
+
+After the speaker reports the end, the hold usually waits for the configured interval plus 120 ms.
+The next group of microphone samples can add 16 ms. The 120 ms and sample wait also apply at 0 ms.
+At the 300 ms setting, a typical Voice PE hold ends about 720 to 830 ms after the arm.
+
+The component sends all other samples without change. It uses the usual replay rate to send the held audio.
+If the hold ends after the replay gate, the turn waits from the gate to the end of the hold.
 This interval decreases as replay catches up with live audio. `buffer_feedback` is necessary for catch-up.
 
 Speaker callbacks do not identify the sound. Audio from a previous announcement can stay in the speaker queue.
 If this audio gives the first callback, the mute interval starts earlier.
 The media player state keeps the hold active while the player decodes the wake sound.
-The hold can end before the wake sound plays if the speaker gives no callback for 60 ms after the end of `ANNOUNCING`.
+If the only callback comes from a previous announcement, the hold can use the incorrect speaker times.
 
 The first speaker callback and entry to `ANNOUNCING` must occur in less than 1000 ms after the arm.
 If one does not occur, the component logs `chime_not_heard` and releases the audio without changes.
 
 The hold cannot be more than 1500 ms. At that limit, the component mutes only the interval it knows, with the same margins.
+A setting near 1000 ms can cause release at the 1500 ms limit before the component gets the last sample in the mute interval.
 It cannot classify samples that have no capture timestamp. These samples stay unchanged.
 Privacy mute, Stop, and a canceled turn or VA error discard the held audio.
 
@@ -143,8 +156,16 @@ If the replay gate is late and the queue is full, the queue keeps the lookback.
 It discards the oldest audio after the mute interval first. The `overflows` and `dropped_ms` records count discarded audio.
 The queue stores one capture timestamp for each unit of input. It calculates sample times from that timestamp.
 
-The debug log reports `arm_to_chime_start_ms`, `chime_length_ms`, and `hold_ms`.
+The debug log reports `arm_to_chime_start_ms`, `chime_length_ms`, `hold_ms`, and `wake_sound_mute_delay_ms`.
 It also reports `chime_not_heard` and `muted_ms`. `muted_ms` measures PCM that the wake sound mute sets to `0`.
+
+### Measure the microphone time offset
+
+1. Set `wake_sound_mute_delay_ms` to 0. Record the STT input. Do not speak after the wake word.
+2. Find the start of the exact-zero interval in the recording. Find the start of the chime in the same recording.
+3. Measure the time between these two starts in milliseconds. Subtract the 20 ms margin at the start.
+4. Do the measurement again to check the result. Set `wake_sound_mute_delay_ms` to this result.
+5. With the new value, check that the recording has no chime. Check that voice before and after the mute interval stays clear.
 
 ## Reply stop and restart
 

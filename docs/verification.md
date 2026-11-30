@@ -2603,3 +2603,10 @@ Native tests use synthetic stereo PCM and a simulated clock. They check the mute
 They also check an announcement tail, PCM after the wake sound, and cancellation during the hold.
 The selected test files gave `225 passed`. Eighteen isolated code faults caused the expected test failures.
 The Voice PE fixture with wake sound mute enabled compiled with ESPHome `2026.11.1`. The tests did not use a device.
+
+## Wake sound microphone delay
+
+Native tests compare PCM before, in, and after the unshifted and 300 ms mute intervals.
+They check that replay waits for the end of the mute interval and for the speaker to be quiet.
+They also check the 1000 ms and 1500 ms limits. The enabled Voice PE fixture compiled with ESPHome `2026.11.1`.
+The selected test files gave `242 passed`. Five isolated code faults caused test failures.

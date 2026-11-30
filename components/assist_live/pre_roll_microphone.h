@@ -34,6 +34,7 @@ public:
 #ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
   void set_announcement_speaker(speaker::Speaker *value) { announcement_speaker_ = value; }
   void set_announcement_player(media_player::MediaPlayer *value) { announcement_player_ = value; }
+  void set_wake_sound_mute_delay_ms(uint32_t value) { wake_sound_mute_delay_ms_ = value; }
   bool wake_sound_hold_available() const { return capture_blocks_ != nullptr; }
 #endif
   void set_length_ms(uint32_t value) { length_ms_ = value; }
@@ -91,6 +92,7 @@ protected:
   struct ChimeHold {
     int64_t arm_us;
     int64_t start_ticks{0}, end_us{0};
+    int64_t latest_capture_tick{0};
     std::optional<int64_t> last_callback_us{}, announcement_end_us{};
     bool holding{true}, cancelled{false}, announcement_seen{false};
     ChimeDiagnostics diagnostics{};
@@ -103,6 +105,7 @@ protected:
   speaker::Speaker *announcement_speaker_{nullptr};
   media_player::MediaPlayer *announcement_player_{nullptr};
   PreRollBuffer::CaptureBlock *capture_blocks_{nullptr};
+  uint32_t wake_sound_mute_delay_ms_{300};
   std::optional<ChimeHold> chime_;
 #endif
 #ifdef USE_ASSIST_LIVE_DIAGNOSTICS

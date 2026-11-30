@@ -152,7 +152,13 @@ void PreRollMicrophone::push_frames_(const microphone::AudioCapture &capture) {
   const auto data = capture.data;
 #ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
   if (capture_blocks_ != nullptr) {
-    buffer_->push_timed_block(data.data(), data.size() / sizeof(StereoFrame), capture.capture_time_us * TICKS_PER_US);
+    const auto frames = data.size() / sizeof(StereoFrame);
+    const auto first_tick = capture.capture_time_us * TICKS_PER_US;
+    buffer_->push_timed_block(data.data(), frames, first_tick);
+    if (chime_ && chime_->holding && first_tick > 0 && frames != 0) {
+      const auto last_tick = first_tick + static_cast<int64_t>(frames - 1) * PreRollBuffer::CAPTURE_TICKS_PER_FRAME;
+      chime_->latest_capture_tick = std::max(chime_->latest_capture_tick, last_tick);
+    }
     return;
   }
 #endif
@@ -189,6 +195,7 @@ void PreRollMicrophone::wake_detected() {
     if (!wake_sound_hold_available())
       return;
     chime_.emplace(ChimeHold{esp_timer_get_time()});
+    chime_->diagnostics.wake_sound_mute_delay_ms = wake_sound_mute_delay_ms_;
 #else
     return;
 #endif
@@ -360,7 +367,11 @@ void PreRollMicrophone::update_chime_hold_(int64_t now) {
   // The media player can finish decoding before the speaker finishes playing.
   const bool quiet = heard && chime_->announcement_end_us &&
                      now - std::max(*chime_->last_callback_us, *chime_->announcement_end_us) >= CHIME_QUIET_US;
-  if (!not_heard && !quiet && elapsed < CHIME_HOLD_LIMIT_US)
+  const int64_t delay_us = static_cast<int64_t>(wake_sound_mute_delay_ms_) * 1000;
+  const int64_t mute_end_tick = (chime_->end_us + delay_us + CHIME_TAIL_US) * TICKS_PER_US;
+  // Compare sample time, not wall time. Capture can lag the speaker clock.
+  const bool captured_tail = chime_->latest_capture_tick >= mute_end_tick;
+  if (!not_heard && !(quiet && captured_tail) && elapsed < CHIME_HOLD_LIMIT_US)
     return;
   chime_->holding = false;
   chime_->diagnostics.hold_ms = elapsed / 1000;
@@ -370,8 +381,7 @@ void PreRollMicrophone::update_chime_hold_(int64_t now) {
     chime_->diagnostics.chime_length_ms = 0;
     ESP_LOGW(TAG, "chime_not_heard");
   } else {
-    buffer_->set_mute_window(chime_->start_ticks - CHIME_LEAD_US * TICKS_PER_US,
-                             (chime_->end_us + CHIME_TAIL_US) * TICKS_PER_US);
+    buffer_->set_mute_window(chime_->start_ticks + (delay_us - CHIME_LEAD_US) * TICKS_PER_US, mute_end_tick);
   }
   // VA has not consumed any replay during HOLD, so HOLD cannot earn replay credit.
   buffer_->resume_replay(now / 1000);
@@ -496,8 +506,8 @@ void PreRollMicrophone::finish_turn() {
       if (chime_) {
         const auto &d = chime_->diagnostics;
         ESP_LOGD(TAG, "Turn chime arm_to_chime_start_ms=%" PRId32 " chime_length_ms=%" PRIu32
-                 " muted_ms=%" PRIu32 " hold_ms=%" PRIu32 " chime_not_heard=%u",
-                 d.arm_to_chime_start_ms, d.chime_length_ms, d.muted_ms, d.hold_ms,
+                 " muted_ms=%" PRIu32 " hold_ms=%" PRIu32 " wake_sound_mute_delay_ms=%" PRIu32 " chime_not_heard=%u",
+                 d.arm_to_chime_start_ms, d.chime_length_ms, d.muted_ms, d.hold_ms, d.wake_sound_mute_delay_ms,
                  static_cast<unsigned>(d.chime_not_heard));
       }
 #endif
