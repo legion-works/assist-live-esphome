@@ -6,8 +6,12 @@
 #include "esphome/components/switch/switch.h"
 #include "esphome/core/component.h"
 #include "pre_roll_buffer.h"
-#ifdef USE_ASSIST_LIVE_DIAGNOSTICS
+#if defined(USE_ASSIST_LIVE_DIAGNOSTICS) || defined(USE_ASSIST_LIVE_WAKE_SOUND_MUTE)
 #include "diagnostic_state.h"
+#endif
+#ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
+#include "esphome/components/media_player/media_player.h"
+#include "esphome/components/speaker/speaker.h"
 #endif
 #include <memory>
 #include <optional>
@@ -27,6 +31,11 @@ public:
   void stop() override;
   void set_source(microphone::Microphone *source) { source_ = source; }
   void set_wake_sound(switch_::Switch *value) { wake_sound_ = value; }
+#ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
+  void set_announcement_speaker(speaker::Speaker *value) { announcement_speaker_ = value; }
+  void set_announcement_player(media_player::MediaPlayer *value) { announcement_player_ = value; }
+  bool wake_sound_hold_available() const { return capture_blocks_ != nullptr; }
+#endif
   void set_length_ms(uint32_t value) { length_ms_ = value; }
   void set_parent(AssistLiveComponent *value) { parent_ = value; }
   void wake_detected();
@@ -57,7 +66,7 @@ public:
 protected:
   void receive_(const microphone::AudioCapture &capture);
   void deliver_(const microphone::AudioCapture &capture);
-  void push_frames_(std::span<const uint8_t> data);
+  void push_frames_(const microphone::AudioCapture &capture);
   void update_mute_();
   void log_turn_();
   microphone::Microphone *source_{nullptr};
@@ -78,6 +87,24 @@ protected:
   bool reply_pending_{false};
   bool turn_active_{false}, wake_bound_{false};
   bool privacy_mute_{false}, effective_mute_{false}, passthrough_{false};
+#ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
+  struct ChimeHold {
+    int64_t arm_us;
+    int64_t start_ticks{0}, end_us{0};
+    std::optional<int64_t> last_callback_us{}, announcement_end_us{};
+    bool holding{true}, cancelled{false}, announcement_seen{false};
+    ChimeDiagnostics diagnostics{};
+  };
+  void chime_played_(uint32_t frames, int64_t timestamp);
+  void chime_player_state_(media_player::MediaPlayerState state);
+  void update_chime_hold_(int64_t now);
+  void cancel_chime_hold_();
+  bool chime_wake_() const { return chime_ && !chime_->cancelled; }
+  speaker::Speaker *announcement_speaker_{nullptr};
+  media_player::MediaPlayer *announcement_player_{nullptr};
+  PreRollBuffer::CaptureBlock *capture_blocks_{nullptr};
+  std::optional<ChimeHold> chime_;
+#endif
 #ifdef USE_ASSIST_LIVE_DIAGNOSTICS
   DiagnosticState diagnostics_;
   bool direct_delivery_{false};

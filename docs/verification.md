@@ -2596,3 +2596,10 @@ The microphone test supplies PCM and then supplies an empty buffer in the same f
 The completed turn keeps `passthrough_reached` and `first_live_queue_ms`.
 Each fault caused a test failure in an isolated copy. The production code did not change.
 The release and pre-roll test files gave `173 passed` with unchanged production code.
+
+## Wake sound hold and mute
+
+Native tests use synthetic stereo PCM and a simulated clock. They check the mute interval, the 1000 ms and 1500 ms limits, and the media player state changes.
+They also check an announcement tail, PCM after the wake sound, and cancellation during the hold.
+The selected test files gave `225 passed`. Eighteen isolated code faults caused the expected test failures.
+The Voice PE fixture with wake sound mute enabled compiled with ESPHome `2026.11.1`. The tests did not use a device.

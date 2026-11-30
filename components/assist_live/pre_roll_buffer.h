@@ -41,21 +41,97 @@ public:
   void arm(uint64_t now) {
     if (muted_ || active_)
       return;
-    read_ = write_ - std::min<size_t>(history_, pending());
+    discard_front_(pending() - std::min<size_t>(history_, pending()));
     armed_ = true;
     detection_ms_ = now;
     dropped_ = dropped_history_ = overflows_ = trimmed_ = 0;
   }
 
   void start(uint64_t now, bool wake_sound) {
-    if (!armed_ || wake_sound || muted_ || now - detection_ms_ > MAX_ARM_TO_START_MS) {
-      read_ = write_;
+    start_(now, wake_sound, false);
+  }
+
+#ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
+  static constexpr size_t CAPTURE_BLOCK_FRAMES = 256;
+  static constexpr int64_t CAPTURE_TICKS_PER_FRAME = 125;
+  struct CaptureBlock {
+    int64_t first_tick;
+    size_t next;
+    uint16_t begin, end;
+  };
+
+  void set_capture_blocks(CaptureBlock *blocks, size_t slots) {
+    blocks_ = blocks;
+    slots_ = slots;
+  }
+
+  void push_timed_block(const uint8_t *data, size_t count, int64_t first_tick) {
+    if (muted_)
+      return;
+    while (count != 0) {
+      const size_t frames = std::min(count, CAPTURE_BLOCK_FRAMES);
+      while (pending() + frames > capacity_ || (free_ == NO_BLOCK && used_slots_ == slots_)) {
+        const auto history_left = history_remaining();
+        const auto drop = preserve_lookback_ ? discard_held_() :
+                                             discard_front_(std::min(pending(), block_frames()));
+        if (drop == 0)
+          return;
+        if (active_ || armed_) {
+          dropped_ += drop;
+          dropped_history_ += active_ ? std::min<uint64_t>(drop, history_left) :
+                                       (preserve_lookback_ ? 0 : drop);
+          ++overflows_;
+        }
+      }
+      const size_t slot = alloc_block_();
+      auto &block = blocks_[slot];
+      block = {first_tick, NO_BLOCK, 0, static_cast<uint16_t>(frames)};
+      std::memcpy(memory_ + slot * CAPTURE_BLOCK_FRAMES, data, frames * sizeof(StereoFrame));
+      if (last_ == NO_BLOCK)
+        first_ = slot;
+      else
+        blocks_[last_].next = slot;
+      last_ = slot;
+      write_ += frames;
+      if (!active_ && !armed_ && pending() > history_)
+        discard_front_(pending() - history_);
+      count -= frames;
+      data += frames * sizeof(StereoFrame);
+      if (first_tick != 0)
+        first_tick += static_cast<int64_t>(frames) * CAPTURE_TICKS_PER_FRAME;
+    }
+  }
+
+  void protect_held_lookback() { preserve_lookback_ = true; lookback_frames_ = pending(); }
+  void start_held_wake(uint64_t now) { start_(now, false, true); }
+  void resume_replay(uint64_t now) { start_ms_ = next_ms_ = now; }
+
+  void set_mute_window(int64_t begin, int64_t end) {
+    mute_begin_ = begin;
+    mute_end_ = end;
+  }
+
+  bool overlaps_mute_window(int64_t first, int64_t last) const {
+    return mute_end_ != 0 && first != 0 && first <= mute_end_ && last >= mute_begin_;
+  }
+
+  size_t muted_frames() const { return muted_frames_; }
+#endif
+
+ private:
+  void start_(uint64_t now, bool wake_sound, bool held_wake) {
+    if (!armed_ || wake_sound || muted_ || (!held_wake && now - detection_ms_ > MAX_ARM_TO_START_MS)) {
+      discard_front_(pending());
       detection_ms_ = 0;
       dropped_ = dropped_history_ = overflows_ = trimmed_ = 0;
     }
-    trimmed_ = pending() > rate_ ? pending() - rate_ : 0;
-    read_ += trimmed_;
-    history_end_ = write_;
+    trimmed_ = !held_wake && pending() > rate_ ? pending() - rate_ : 0;
+    discard_front_(trimmed_);
+#ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
+    preserve_lookback_ = false;
+#endif
+    // Report a maximum of 1000 ms of history even if a held wake has a long bridge.
+    history_end_ = std::min<uint64_t>(write_, read_ + rate_);
     armed_ = false;
     active_ = true;
     listening_ = false;
@@ -66,12 +142,25 @@ public:
     passthrough_reached_ = false;
   }
 
+ public:
   void listen() { listening_ = true; }
 
   void stop() {
-    std::memset(memory_, 0, capacity_ * sizeof(StereoFrame));
+    size_t storage_frames = capacity_;
+#ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
+    if (blocks_ != nullptr)
+      storage_frames = slots_ * CAPTURE_BLOCK_FRAMES;
+    first_ = last_ = free_ = NO_BLOCK;
+    used_slots_ = lookback_frames_ = 0;
+    preserve_lookback_ = false;
+#endif
+    std::memset(memory_, 0, storage_frames * sizeof(StereoFrame));
     read_ = write_ = history_end_ = 0;
     armed_ = active_ = listening_ = false;
+#ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
+    mute_begin_ = mute_end_ = 0;
+    muted_frames_ = 0;
+#endif
   }
 
   void reset_turn() {
@@ -117,9 +206,24 @@ private:
     }
     if (count == 0)
       return 0;
-    const size_t historical = std::min<uint64_t>(count, history_remaining());
-    for (size_t i = 0; i < count; ++i)
+  const size_t historical = std::min<uint64_t>(count, history_remaining());
+    for (size_t i = 0; i < count; ++i) {
+#ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
+      if (blocks_ != nullptr) {
+        const auto &block = blocks_[first_];
+        const auto ticks = frame_tick_(block, block.begin);
+        if (mute_end_ != 0 && ticks != 0 && ticks >= mute_begin_ && ticks <= mute_end_) {
+          out[i] = {};
+          ++muted_frames_;
+        } else {
+          out[i] = memory_[first_ * CAPTURE_BLOCK_FRAMES + block.begin];
+        }
+        discard_front_(1);
+        continue;
+      }
+#endif
       out[i] = memory_[read_++ % capacity_];
+    }
     history_sent_ += historical;
     live_sent_ += count - historical;
     handed_ += count;
@@ -161,7 +265,92 @@ public:
   uint64_t start_ms() const { return start_ms_; }
   size_t block_frames() const { return rate_ * 16 / 1000; }
 
-private:
+ private:
+  size_t discard_front_(size_t count) {
+#ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
+    if (blocks_ != nullptr) {
+      size_t remaining = count;
+      while (remaining != 0) {
+        auto &block = blocks_[first_];
+        const auto step = std::min<size_t>(remaining, block.end - block.begin);
+        block.begin += step;
+        remaining -= step;
+        if (block.begin == block.end)
+          free_block_(NO_BLOCK, first_);
+      }
+    }
+#endif
+    read_ += count;
+    return count;
+  }
+
+#ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
+  static constexpr size_t NO_BLOCK = static_cast<size_t>(-1);
+
+  static int64_t frame_tick_(const CaptureBlock &block, size_t offset) {
+    return block.first_tick == 0 ? 0 : block.first_tick + static_cast<int64_t>(offset) * CAPTURE_TICKS_PER_FRAME;
+  }
+
+  size_t alloc_block_() {
+    if (free_ == NO_BLOCK)
+      return used_slots_++;
+    const auto slot = free_;
+    free_ = blocks_[slot].next;
+    return slot;
+  }
+
+  void free_block_(size_t previous, size_t slot) {
+    auto &block = blocks_[slot];
+    if (previous == NO_BLOCK)
+      first_ = block.next;
+    else
+      blocks_[previous].next = block.next;
+    if (last_ == slot)
+      last_ = previous;
+    block.next = free_;
+    free_ = slot;
+  }
+
+  size_t drop_block_tail_(size_t previous, size_t slot, size_t offset) {
+    auto &block = blocks_[slot];
+    const auto frames = block.end - offset;
+    block.end = offset;
+    if (block.begin == block.end)
+      free_block_(previous, slot);
+    read_ += frames;
+    return frames;
+  }
+
+  size_t discard_held_() {
+    size_t lookback = lookback_frames_;
+    size_t fallback = NO_BLOCK, fallback_prev = NO_BLOCK, fallback_start = 0;
+    size_t prev = NO_BLOCK;
+    for (size_t slot = first_; slot != NO_BLOCK; prev = slot, slot = blocks_[slot].next) {
+      const auto &block = blocks_[slot];
+      const auto in_lookback = std::min<size_t>(lookback, block.end - block.begin);
+      lookback -= in_lookback;
+      const size_t begin = block.begin + in_lookback;
+      if (begin == block.end)
+        continue;
+      if (fallback == NO_BLOCK) {
+        fallback = slot;
+        fallback_prev = prev;
+        fallback_start = begin;
+      }
+      const auto tick = frame_tick_(block, begin);
+      if (mute_end_ == 0)
+        return drop_block_tail_(prev, slot, begin);
+      if (tick != 0 && frame_tick_(block, block.end - 1) > mute_end_) {
+        const size_t offset = tick > mute_end_ ? begin : begin + (mute_end_ - tick) / CAPTURE_TICKS_PER_FRAME + 1;
+        return drop_block_tail_(prev, slot, offset);
+      }
+    }
+    // A full queue can end inside the chime window at the hold limit.
+    return fallback == NO_BLOCK ? 0 : drop_block_tail_(fallback_prev, fallback, fallback_start);
+  }
+
+#endif
+
   StereoFrame *memory_;
   size_t history_, capacity_;
   uint32_t rate_;
@@ -171,5 +360,13 @@ private:
   int32_t history_end_queue_ms_{-1}, first_live_queue_ms_{-1};
   bool passthrough_reached_{false};
   bool armed_{false}, active_{false}, listening_{false}, muted_{false};
+#ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
+  CaptureBlock *blocks_{nullptr};
+  size_t slots_{0}, used_slots_{0}, first_{NO_BLOCK}, last_{NO_BLOCK}, free_{NO_BLOCK};
+  size_t lookback_frames_{0};
+  bool preserve_lookback_{false};
+  int64_t mute_begin_{0}, mute_end_{0};
+  size_t muted_frames_{0};
+#endif
 };
 }

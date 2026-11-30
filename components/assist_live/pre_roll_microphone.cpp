@@ -7,9 +7,21 @@
 #include "esphome/core/log.h"
 #include <cinttypes>
 #include <cstdio>
+#ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
+#include "esp_timer.h"
+#endif
 
 namespace esphome::assist_live {
 static const char *const TAG = "assist_live.pre_roll";
+#ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
+static constexpr int64_t CHIME_LEAD_US = 20000;
+static constexpr int64_t CHIME_TAIL_US = 120000;
+static constexpr int64_t CHIME_QUIET_US = 60000;
+static constexpr int64_t CHIME_FIRST_CALLBACK_LIMIT_US = 1000000;
+static constexpr int64_t CHIME_HOLD_LIMIT_US = 1500000;
+// At 16 kHz, a frame lasts 62.5 us. Use half-microsecond ticks at the window edges.
+static constexpr int64_t TICKS_PER_US = 2;
+#endif
 
 void PreRollMicrophone::setup() {
   audio_stream_info_ = source_->get_audio_stream_info();
@@ -21,14 +33,44 @@ void PreRollMicrophone::setup() {
     ESP_LOGW(TAG, "Pre-roll requires 16 kHz, 32-bit stereo PCM; pass-through without history");
   } else {
     capacity_ = (length_ms_ + 1000) * 16;
+    size_t storage_frames = capacity_;
+#ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
+    const bool chime_enabled = announcement_speaker_ != nullptr && announcement_player_ != nullptr;
+    size_t slots = 0;
+    if (chime_enabled) {
+      capacity_ = (length_ms_ + CHIME_HOLD_LIMIT_US / 1000 + 16) * 16;
+      const auto block = PreRollBuffer::CAPTURE_BLOCK_FRAMES;
+      // A partial block at the start of the lookback can occupy one more slot.
+      slots = (capacity_ + block - 1) / block + 1;
+      storage_frames = slots * block;
+    }
+#endif
     RAMAllocator<StereoFrame> allocator;
-    memory_ = allocator.allocate(capacity_);
+    memory_ = allocator.allocate(storage_frames);
+#ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
+    if (memory_ != nullptr && chime_enabled) {
+      capture_blocks_ = RAMAllocator<PreRollBuffer::CaptureBlock>().allocate(slots);
+      if (capture_blocks_ == nullptr) {
+        allocator.deallocate(memory_, storage_frames);
+        memory_ = nullptr;
+      }
+    }
+#endif
     if (memory_ == nullptr) {
       capacity_ = 0;
       ESP_LOGW(TAG, "Pre-roll PCM allocation failed; pass-through without history");
     } else {
-      std::memset(memory_, 0, capacity_ * sizeof(StereoFrame));
+      std::memset(memory_, 0, storage_frames * sizeof(StereoFrame));
       buffer_.reset(new PreRollBuffer(memory_, length_ms_ * 16, capacity_));
+#ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
+      if (capture_blocks_ != nullptr) {
+        buffer_->set_capture_blocks(capture_blocks_, slots);
+        announcement_speaker_->add_audio_output_callback(
+            [this](uint32_t frames, int64_t timestamp) { chime_played_(frames, timestamp); });
+        announcement_player_->add_on_state_callback(
+            [this](media_player::MediaPlayerState state) { chime_player_state_(state); });
+      }
+#endif
     }
   }
   source_->add_data_callback([this](const microphone::AudioCapture &capture) { receive_(capture); });
@@ -39,6 +81,12 @@ void PreRollMicrophone::update_mute_() {
   if (muted == effective_mute_)
     return;
   effective_mute_ = muted;
+#ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
+  if (muted && chime_wake_()) {
+    cancel_chime_hold_();
+    wake_bound_ = false;
+  }
+#endif
   if (buffer_)
     buffer_->mute(muted);
   if (muted) {
@@ -77,7 +125,15 @@ void PreRollMicrophone::receive_(const microphone::AudioCapture &capture) {
   }
   const bool idle = !turn_active_ && !arm_pending_;
   if (idle && !effective_mute_)
-    push_frames_(data);
+    push_frames_(capture);
+#ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
+  const size_t frame_count = data.size() / sizeof(StereoFrame);
+  const int64_t first_tick = capture.capture_time_us * TICKS_PER_US;
+  if (chime_wake_() && passthrough_ && frame_count != 0 &&
+      buffer_->overlaps_mute_window(first_tick, first_tick + static_cast<int64_t>(frame_count - 1) *
+                                                           PreRollBuffer::CAPTURE_TICKS_PER_FRAME))
+    passthrough_ = false;
+#endif
   if (listeners_ != 0 && !arm_pending_ && !wake_bound_ &&
       (idle || passthrough_ || effective_mute_)) {
     deliver_(capture);
@@ -89,10 +145,17 @@ void PreRollMicrophone::receive_(const microphone::AudioCapture &capture) {
     // The stock I2S source delivers whole stereo frames.
     return;
   }
-  push_frames_(data);
+  push_frames_(capture);
 }
 
-void PreRollMicrophone::push_frames_(std::span<const uint8_t> data) {
+void PreRollMicrophone::push_frames_(const microphone::AudioCapture &capture) {
+  const auto data = capture.data;
+#ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
+  if (capture_blocks_ != nullptr) {
+    buffer_->push_timed_block(data.data(), data.size() / sizeof(StereoFrame), capture.capture_time_us * TICKS_PER_US);
+    return;
+  }
+#endif
   // memcpy does not require the physical byte vector to have int32 alignment.
   for (size_t offset = 0; offset + sizeof(StereoFrame) <= data.size(); offset += sizeof(StereoFrame)) {
     StereoFrame frame;
@@ -121,13 +184,24 @@ void PreRollMicrophone::wake_detected() {
     }
     return;
   }
-  if (wake_sound_->state)
+  if (wake_sound_->state) {
+#ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
+    if (!wake_sound_hold_available())
+      return;
+    chime_.emplace(ChimeHold{esp_timer_get_time()});
+#else
     return;
+#endif
+  }
   arm_ms_ = AssistLiveComponent::monotonic_ms();
   arm_pending_ = true;
   arm_expired_ = false;
   passthrough_ = false;
   buffer_->arm(arm_ms_);
+#ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
+  if (chime_wake_())
+    buffer_->protect_held_lookback();
+#endif
   ESP_LOGD(TAG, "Wake detection device_ms=%" PRIu64, buffer_->detection_ms());
 }
 
@@ -164,8 +238,15 @@ void PreRollMicrophone::wake_started() {
     return;
   arm_pending_ = false;
   auto *va = voice_assistant::global_voice_assistant;
-  if (va == nullptr || !va->is_running() || effective_mute_ || wake_sound_->state) {
+  bool wake_sound_without_hold = wake_sound_->state;
+#ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
+  wake_sound_without_hold &= !chime_wake_();
+#endif
+  if (va == nullptr || !va->is_running() || effective_mute_ || wake_sound_without_hold) {
     buffer_->stop();
+#ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
+    chime_.reset();
+#endif
     return;
   }
   turn_active_ = wake_bound_ = true;
@@ -181,6 +262,9 @@ void PreRollMicrophone::begin_turn() {
     return;
   update_mute_();
   turn_active_ = true;
+#ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
+  chime_.reset();
+#endif
   arm_pending_ = wake_bound_ = arm_expired_ = false;
   arm_to_start_ms_ = last_pre_roll_ms_ = 0;
   if (buffer_) {
@@ -213,6 +297,14 @@ void PreRollMicrophone::listening() {
     return;
   update_mute_();
   arm_to_start_ms_ = now - arm_ms_;
+#ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
+  if (chime_wake_()) {
+    buffer_->start_held_wake(now);
+    buffer_->listen();
+    wake_bound_ = false;
+    return;
+  }
+#endif
   arm_expired_ = arm_expired_ || arm_to_start_ms_ > PreRollBuffer::MAX_ARM_TO_START_MS;
   buffer_->start(now, wake_sound_->state || arm_expired_);
   buffer_->listen();
@@ -222,6 +314,80 @@ void PreRollMicrophone::listening() {
     ESP_LOGD(TAG, "History trimmed_ms=%u (1000 ms total limit)",
              static_cast<unsigned>(buffer_->trimmed_frames() / 16));
 }
+
+#ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
+void PreRollMicrophone::chime_played_(uint32_t frames, int64_t timestamp) {
+  LockGuard lock(mutex_);
+  const int64_t now = esp_timer_get_time();
+  update_chime_hold_(now);
+  if (!chime_ || !chime_->holding || frames == 0 || timestamp <= 0)
+    return;
+  const int64_t end_ticks = timestamp * TICKS_PER_US;
+  if (!chime_->last_callback_us) {
+    const auto rate = announcement_speaker_->get_audio_stream_info().get_sample_rate();
+    if (rate == 0)
+      return;
+    // Round the duration down to put the first muted tick at or after the actual start.
+    chime_->start_ticks = end_ticks - static_cast<int64_t>(frames) * 1000000 * TICKS_PER_US / rate;
+    chime_->diagnostics.arm_to_chime_start_ms = (chime_->start_ticks - chime_->arm_us * TICKS_PER_US) /
+                                               (1000 * TICKS_PER_US);
+  }
+  chime_->end_us = timestamp;
+  chime_->last_callback_us = now;
+  chime_->diagnostics.chime_length_ms = (end_ticks - chime_->start_ticks) / (1000 * TICKS_PER_US);
+}
+
+void PreRollMicrophone::chime_player_state_(media_player::MediaPlayerState state) {
+  LockGuard lock(mutex_);
+  const int64_t now = esp_timer_get_time();
+  update_chime_hold_(now);
+  if (!chime_ || !chime_->holding)
+    return;
+  if (state == media_player::MEDIA_PLAYER_STATE_ANNOUNCING) {
+    chime_->announcement_seen = true;
+    chime_->announcement_end_us.reset();
+  } else if (chime_->announcement_seen && !chime_->announcement_end_us) {
+    chime_->announcement_end_us = now;
+  }
+}
+
+void PreRollMicrophone::update_chime_hold_(int64_t now) {
+  if (!chime_ || !chime_->holding)
+    return;
+  const auto elapsed = now - chime_->arm_us;
+  const bool heard = chime_->last_callback_us.has_value();
+  const bool not_heard = (!heard || !chime_->announcement_seen) && elapsed >= CHIME_FIRST_CALLBACK_LIMIT_US;
+  // The media player can finish decoding before the speaker finishes playing.
+  const bool quiet = heard && chime_->announcement_end_us &&
+                     now - std::max(*chime_->last_callback_us, *chime_->announcement_end_us) >= CHIME_QUIET_US;
+  if (!not_heard && !quiet && elapsed < CHIME_HOLD_LIMIT_US)
+    return;
+  chime_->holding = false;
+  chime_->diagnostics.hold_ms = elapsed / 1000;
+  chime_->diagnostics.chime_not_heard = not_heard;
+  if (not_heard) {
+    chime_->diagnostics.arm_to_chime_start_ms = 0;
+    chime_->diagnostics.chime_length_ms = 0;
+    ESP_LOGW(TAG, "chime_not_heard");
+  } else {
+    buffer_->set_mute_window(chime_->start_ticks - CHIME_LEAD_US * TICKS_PER_US,
+                             (chime_->end_us + CHIME_TAIL_US) * TICKS_PER_US);
+  }
+  // VA has not consumed any replay during HOLD, so HOLD cannot earn replay credit.
+  buffer_->resume_replay(now / 1000);
+}
+
+void PreRollMicrophone::cancel_chime_hold_() {
+  if (!chime_)
+    return;
+  if (chime_->holding)
+    chime_->diagnostics.hold_ms = (esp_timer_get_time() - chime_->arm_us) / 1000;
+  if (!chime_->cancelled)
+    chime_->diagnostics.muted_ms = buffer_->muted_frames() / 16;
+  chime_->holding = false;
+  chime_->cancelled = true;
+}
+#endif
 
 void PreRollMicrophone::loop() {
   finish_turn_if_idle();
@@ -236,7 +402,14 @@ void PreRollMicrophone::loop() {
       state_ = microphone::STATE_RUNNING;
     if (!buffer_)
       return;
-    if (wake_bound_ && !arm_expired_ &&
+    bool regular_wake = wake_bound_;
+#ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
+    update_chime_hold_(esp_timer_get_time());
+    if (chime_ && chime_->holding)
+      return;
+    regular_wake &= !chime_wake_();
+#endif
+    if (regular_wake && !arm_expired_ &&
         AssistLiveComponent::monotonic_ms() - arm_ms_ > PreRollBuffer::MAX_ARM_TO_START_MS) {
       arm_expired_ = true;
       buffer_->reset_turn();
@@ -318,8 +491,22 @@ void PreRollMicrophone::finish_turn() {
     if (buffer_) {
       last_pre_roll_ms_ = replay_gate_ms_ ? buffer_->pre_roll_ms() : 0;
       log_turn_();
+#ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
+      cancel_chime_hold_();
+      if (chime_) {
+        const auto &d = chime_->diagnostics;
+        ESP_LOGD(TAG, "Turn chime arm_to_chime_start_ms=%" PRId32 " chime_length_ms=%" PRIu32
+                 " muted_ms=%" PRIu32 " hold_ms=%" PRIu32 " chime_not_heard=%u",
+                 d.arm_to_chime_start_ms, d.chime_length_ms, d.muted_ms, d.hold_ms,
+                 static_cast<unsigned>(d.chime_not_heard));
+      }
+#endif
 #ifdef USE_ASSIST_LIVE_DIAGNOSTICS
       diagnostics_.finish_turn(*buffer_, arm_to_start_ms_, arm_expired_, replay_gate_ms_.has_value());
+#ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
+      if (chime_)
+        diagnostics_.set_chime(chime_->diagnostics);
+#endif
 #endif
       buffer_->reset_turn();
     }
@@ -330,6 +517,9 @@ void PreRollMicrophone::finish_turn() {
     }
 #endif
     replay_gate_ms_.reset();
+#ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
+    chime_.reset();
+#endif
     turn_active_ = wake_bound_ = arm_pending_ = passthrough_ = false;
     fast_loop_.stop();
   }
@@ -353,6 +543,9 @@ void PreRollMicrophone::clear() {
   LockGuard lock(mutex_);
   if (buffer_)
     buffer_->stop();
+#ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
+  chime_.reset();
+#endif
   arm_pending_ = wake_bound_ = passthrough_ = reply_pending_ = false;
 }
 

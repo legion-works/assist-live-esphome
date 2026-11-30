@@ -41,7 +41,7 @@ The option adds `USE_VOICE_ASSISTANT_MICROPHONE_BUFFER_STATE` to enable the inte
 The pinned Python configuration interface cannot find this C++ getter.
 Without the getter, C++ compilation stops with a missing-member error for `get_microphone_buffer_free`.
 
-The component sets only the `voice_assistant.microphone` ID values during `FINAL_VALIDATE_SCHEMA`.
+The component sets the `voice_assistant.microphone` ID values during `FINAL_VALIDATE_SCHEMA`.
 The stock two-source configuration is mandatory: physical `channels` 0 and 1, 16-bit output, and `gain_factor` 1.
 The source count, source IDs, `channels`, and `gain_factor` must stay unchanged.
 A change stops configuration with a named error.
@@ -73,8 +73,8 @@ A resolved-config test checks the reply-only branch and pending-request guards b
 It then removes the two arm calls and the timing `action`, and compares the complete stock handlers.
 
 A button, follow-up, or announcement does not arm history.
-The wake-sound switch must be off to make an arm.
-At the replay gate, the wake-sound switch must be off, or the turn gets no history.
+By default, the wake-sound switch must be off at the arm and at the replay gate.
+See [Wake sound](#wake-sound) to use history with the wake sound on.
 
 The post-start call checks public VA `is_running()` after the synchronous wake request.
 The pre-start call accepts an arm only while VA is in `IDLE`.
@@ -87,7 +87,7 @@ The component holds all frames from the arm until this gate, also with microphon
 The two VA rings have empty buffers before this signal.
 The component sends no historical frame to VA before this gate.
 
-The detection-to-gate interval has a 1000 ms limit.
+For a wake without a wake sound hold, the detection-to-gate interval has a 1000 ms limit.
 At 1001 ms or more, the component clears PCM and gives the turn no history.
 It discards new PCM until the gate or turn end.
 The log field `arm_to_start_ms` gives detection-to-gate time, not detection-to-microphone-start time.
@@ -96,6 +96,55 @@ The log field `arm_to_start_ms` gives detection-to-gate time, not detection-to-m
 Mute clears the PCM queue and the arm. The component keeps no new history while mute is active.
 Unmute cannot use previous history.
 Stop, error, disconnect, and shutdown clear the queue.
+
+## Wake sound
+
+The wake sound mute option is off by default. To enable it with the stock Voice PE overlay, add:
+
+```yaml
+assist_live:
+  pre_roll:
+    wake_sound_mute: true
+    buffer_feedback: true
+    announcement_speaker: announcement_resampling_speaker
+    announcement_player: external_media_player
+```
+
+Set `announcement_speaker`, `announcement_player`, and `buffer_feedback: true` when `wake_sound_mute` is `true`.
+See [Configuration](#configuration) for the necessary ESPHome microphone-buffer interface.
+When the wake-sound switch is on, the wake handler arms the hold and requests the stock sound.
+It starts VA without the 300 ms wait. Button starts and reply restarts do not change.
+If the hold buffer is not available, the handler uses the stock 300 ms wait.
+
+The component holds the lookback and new microphone audio. It sends no audio to VA during this hold.
+Speaker callbacks give the start and end times of the sound.
+The hold waits for `ANNOUNCING` to start and stop.
+It then waits for 60 ms with no speaker callback. Each new speaker callback restarts this interval.
+
+The component sets each PCM sample to `0` from 20 ms before the sound to 120 ms after it.
+It sends all other samples without change. It uses the usual replay rate to send the held audio.
+If the hold ends after the replay gate, it adds the time from the gate to the end of the hold.
+This interval decreases as replay catches up with live audio. `buffer_feedback` is necessary for catch-up.
+
+Speaker callbacks do not identify the sound. Audio from a previous announcement can stay in the speaker queue.
+If this audio gives the first callback, the mute interval starts earlier.
+The media player state keeps the hold active while the player decodes the wake sound.
+The hold can end before the wake sound plays if the speaker gives no callback for 60 ms after the end of `ANNOUNCING`.
+
+The first speaker callback and entry to `ANNOUNCING` must occur in less than 1000 ms after the arm.
+If one does not occur, the component logs `chime_not_heard` and releases the audio without changes.
+
+The hold cannot be more than 1500 ms. At that limit, the component mutes only the interval it knows, with the same margins.
+It cannot classify samples that have no capture timestamp. These samples stay unchanged.
+Privacy mute, Stop, and a canceled turn or VA error discard the held audio.
+
+The queue has room for the lookback, the 1500 ms hold, and 16 ms more for one unit of input.
+If the replay gate is late and the queue is full, the queue keeps the lookback.
+It discards the oldest audio after the mute interval first. The `overflows` and `dropped_ms` records count discarded audio.
+The queue stores one capture timestamp for each unit of input. It calculates sample times from that timestamp.
+
+The debug log reports `arm_to_chime_start_ms`, `chime_length_ms`, and `hold_ms`.
+It also reports `chime_not_heard` and `muted_ms`. `muted_ms` measures PCM that the wake sound mute sets to `0`.
 
 ## Reply stop and restart
 
@@ -168,6 +217,7 @@ The configured interval is before detection.
 The detection-to-gate bridge also counts as history.
 Total history has a 1000 ms maximum, with that bridge.
 If necessary, the replay gate removes the oldest frames and counts `trimmed_ms`.
+With a wake sound hold, the component keeps those frames and counts at most 1000 ms as history.
 The newest history stays continuous with live audio.
 
 Public wake detection supplies no acoustic word-end timestamp.
@@ -202,7 +252,7 @@ The component does not use elapsed-time credit with this option.
 With fast VA drain, replay gets to pass-through near one history interval after the gate.
 This is a native model result, not a measured device result.
 
-The queue holds the configured interval plus 1000 ms.
+The queue holds the configured interval plus 1000 ms by default.
 A long stall drops the oldest full 16 ms units and increments the overflow and dropped-frame counters.
 Dropped history does not contribute to `pre_roll_ms`.
 A satisfactory device test must have 0 queue overflows and 0 dropped frames.
@@ -240,8 +290,8 @@ If `passthrough_reached` is 1, live callbacks went directly to VA.
 Measure these intervals in the device test, especially with history above 256 ms.
 
 At 16 kHz, 32-bit stereo, one second of history costs 128000 PCM bytes.
-The one-second queue margin makes the maximum queue allocation 256000 bytes.
-The 200 ms setting uses 153600 PCM bytes.
+With the wake sound mute option off, the one-second queue margin makes the maximum queue allocation 256000 bytes.
+With the option off, the 200 ms setting uses 153600 PCM bytes.
 The ESPHome `RAMAllocator` prefers PSRAM and falls back to internal RAM.
 There is also a 2048-byte output-vector reserve, a 2048-byte loop stack buffer, and small state objects.
 

@@ -1134,6 +1134,345 @@ static void ordinary_wake_replays_history(bool after_reply_cancel) {
   voice_assistant::global_voice_assistant = nullptr;
 }
 
+template<typename T> static void wake_chime_hold(const std::string &mode) {
+  const bool limited = mode == "limit";
+  const bool tail = mode == "tail";
+  const bool idle_late = mode == "idle-late";
+  const bool no_announcement = mode == "no-announcement";
+  const bool no_callback = mode == "timeout";
+  const bool not_heard = no_announcement || no_callback;
+  PhysicalMicrophone physical;
+  physical.start();
+  switch_::Switch wake_sound;
+  wake_sound.state = mode != "switch-off";
+  speaker::Speaker announcement;
+  media_player::MediaPlayer player;
+  TimingComponent parent;
+  voice_assistant::VoiceAssistant va;
+  voice_assistant::global_voice_assistant = &va;
+  T mic;
+  mic.set_source(&physical);
+  mic.set_wake_sound(&wake_sound);
+  mic.set_parent(&parent);
+  mic.set_length_ms(limited ? 1000 : tail ? 48 : 16);
+  if constexpr (requires { mic.set_announcement_speaker(&announcement); }) {
+    if (mode != "disabled")
+      mic.set_announcement_speaker(&announcement);
+  }
+  if constexpr (requires { mic.set_announcement_player(&player); }) {
+    if (mode != "disabled")
+      mic.set_announcement_player(&player);
+  }
+  mic.setup();
+  parent.set_pre_roll(&mic);
+  parent.setup();
+
+  constexpr int64_t arm_us = 2000000;
+  constexpr size_t frame_bytes = sizeof(StereoFrame);
+  const int64_t mute_begin = tail ? arm_us * 2 - 60181 : (arm_us + (limited ? 880000 : 120000)) * 2;
+  const int64_t mute_end = (arm_us + (limited ? 1615000 : 329000)) * 2;
+  std::vector<uint8_t> received, expected;
+  mic.add_data_callback([&](const microphone::AudioCapture &capture) {
+    received.insert(received.end(), capture.data.begin(), capture.data.end());
+  });
+  auto capture = [&](int64_t stamp, bool mask = false, size_t frames = 256) {
+    std::vector<uint8_t> data(frames * frame_bytes);
+    for (size_t i = 0; i < data.size(); ++i)
+      data[i] = 1 + (i + stamp) % 251;
+    expected.insert(expected.end(), data.begin(), data.end());
+    for (size_t i = 0; i < frames; ++i) {
+      const int64_t sample = stamp * 2 + i * 125;
+      if (mask && sample >= mute_begin && sample <= mute_end)
+        std::fill_n(expected.end() - (frames - i) * frame_bytes, frame_bytes, 0);
+    }
+    physical.send(data, stamp);
+  };
+
+  if (limited) {
+    capture(arm_us - 1000000, false, 128);
+    for (int64_t t = -992000; t < -16000; t += 16000)
+      capture(arm_us + t);
+  }
+  if (tail) {
+    capture(arm_us - 48028, true);
+    capture(arm_us - 32028, true);
+    capture(arm_us - 16028, true);
+  } else {
+    capture(arm_us - 16000);
+  }
+  set_time(2000);
+  mic.wake_detected();
+  va.running = true;
+  mic.wake_started();
+  mic.start();
+  mic.listening();
+
+  if (mode == "disabled") {
+    expected.clear();
+    capture(arm_us);
+    mic.loop();
+    assert(received == expected && "disabled option passes live PCM immediately without history");
+  } else if (mode == "switch-off") {
+    capture(arm_us);
+    mic.loop();
+    advance_time(8);
+    mic.loop();
+    assert(received == expected && "an enabled option with the wake sound off still replays ordinary history");
+  } else {
+    const auto add_block = [&](int64_t elapsed) {
+      capture(arm_us + elapsed, !not_heard);
+    };
+
+    add_block(0);
+    mic.loop();
+    assert(received.empty() && "enabled wake must hold history and live PCM at the replay gate");
+    if (mode == "privacy" || mode == "stop" || mode == "cancel" || mode == "error") {
+      if (mode == "privacy")
+        mic.set_privacy_mute(true);
+      else if (mode == "stop")
+        mic.stop();
+      else if (mode == "error")
+        mic.clear();
+      else
+        va.running = false;
+      set_time(2100);
+      announcement.played(441, 2100000);
+      mic.loop();
+      assert(mic.history_complete() && "canceling hold must clear pending history");
+      if (mode == "privacy") {
+        add_block(100000);
+        assert(received == std::vector<uint8_t>(256 * frame_bytes) && "privacy mute sends only silence");
+        mic.set_privacy_mute(false);
+      }
+      received.clear();
+      expected.clear();
+      va.running = false;
+      mic.loop();
+      if (mode != "stop")
+        mic.stop();
+      va.running = true;
+      mic.start();
+      mic.listening();
+      capture(arm_us + 200000);
+      mic.loop();
+      assert(received == expected && "a button start after cancellation must not replay held audio");
+    } else {
+      const int64_t release_us = limited ? 1500000 : not_heard ? 1000000 : idle_late ? 320000 : 271000;
+      const int64_t announce_us = tail ? 95000 : limited ? 880000 : 44000;
+      const int64_t idle_us = tail ? 140000 : limited ? 1000000 : idle_late ? 260000 : 190000;
+      for (int64_t t = 1000; t <= release_us; t += 1000) {
+        test_time_us = arm_us + t;
+        if (t % 16000 == 0)
+          add_block(t);
+        if (!no_announcement && t == announce_us)
+          player.publish(media_player::MEDIA_PLAYER_STATE_ANNOUNCING);
+        if (!no_announcement && t == idle_us)
+          player.publish(media_player::MEDIA_PLAYER_STATE_IDLE);
+        if ((tail || no_announcement) && t == 12000)
+          announcement.played(443, test_time_us - 2000);
+        if (!limited && !not_heard && (t == 162000 || t == 182000 || t == 211000))
+          announcement.played(441, test_time_us - 2000);
+        if (limited && t >= 920000 && t <= 1495000 && (t - 920000) % 25000 == 0)
+          announcement.played(441, test_time_us);
+        mic.loop();
+        if (t < release_us)
+          assert(received.empty() && "audio must stay held until the exact quiet or timeout limit");
+      }
+      assert(!received.empty() && "the hold must release at its exact limit");
+      assert(received.size() == 256 * frame_bytes && "release starts with one paced replay block");
+      int64_t elapsed = release_us + 1000;
+      for (; elapsed <= release_us + 192000; elapsed += 1000) {
+        test_time_us = arm_us + elapsed;
+        if (elapsed % 16000 == 0) {
+          if (limited || not_heard)
+            announcement.played(441, test_time_us);
+          add_block(elapsed);
+        }
+        mic.loop();
+      }
+      for (int64_t t = elapsed; t < elapsed + 3000000; t += 8000) {
+        test_time_us = arm_us + t;
+        mic.loop();
+      }
+      assert(received == expected && "only the inclusive chime window may change, across all blocks");
+      assert(mic.queued_frames() == 0);
+      assert(mic.pre_roll_ms() == (limited ? 1000 : tail ? 48 : 16));
+      expected.clear();
+      received.clear();
+      add_block(elapsed + 3000000);
+      assert(received == expected && "audio resumes direct delivery after catch-up");
+#ifdef USE_ASSIST_LIVE_DIAGNOSTICS
+      mic.finish_turn();
+      TurnDiagnostics turn;
+      assert(mic.take_diagnostics(turn));
+      const auto check_diagnostics = [&]<typename Snapshot>(const Snapshot &snapshot) {
+        if constexpr (requires { snapshot.chime; }) {
+          assert(snapshot.chime.hold_ms == release_us / 1000);
+          assert(snapshot.chime.chime_not_heard == not_heard);
+          assert(snapshot.chime.arm_to_chime_start_ms == (limited ? 900 : not_heard ? 0 : tail ? -10 : 140));
+          assert(snapshot.chime.chime_length_ms == (limited ? 595 : not_heard ? 0 : tail ? 219 : 69));
+          assert(snapshot.chime.muted_ms == (limited ? 735 : not_heard ? 0 : tail ? 359 : 209));
+        } else {
+          assert(false && "the snapshot must report chime timing and muting");
+        }
+      };
+      check_diagnostics(turn);
+#endif
+    }
+  }
+  mic.stop();
+  voice_assistant::global_voice_assistant = nullptr;
+}
+
+#ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
+template<typename T> static void wake_chime_device_order(const std::string &mode) {
+  PhysicalMicrophone physical;
+  switch_::Switch wake_sound;
+  wake_sound.state = true;
+  speaker::Speaker speaker;
+  media_player::MediaPlayer player;
+  TimingComponent parent;
+  voice_assistant::VoiceAssistant va;
+  voice_assistant::global_voice_assistant = &va;
+  T mic;
+  mic.set_source(&physical);
+  mic.set_wake_sound(&wake_sound);
+  mic.set_announcement_speaker(&speaker);
+  mic.set_announcement_player(&player);
+  mic.set_parent(&parent);
+  mic.set_length_ms(16);
+  test_allocation_fails = mode == "allocation";
+  mic.setup();
+  test_allocation_fails = false;
+  parent.set_pre_roll(&mic);
+  parent.setup();
+
+  if (mode == "allocation") {
+    bool available = true;
+    if constexpr (requires { mic.wake_sound_hold_available(); })
+      available = mic.wake_sound_hold_available();
+    assert(!available && "allocation failure must select the stock wake-sound delay");
+    voice_assistant::global_voice_assistant = nullptr;
+    return;
+  }
+
+  constexpr int64_t arm_us = 2000000;
+  constexpr size_t bytes_per_frame = sizeof(StereoFrame);
+  constexpr size_t block_bytes = 256 * bytes_per_frame;
+  std::vector<uint8_t> expected, received;
+  size_t va_queued = 0;
+  const auto capture = [&](int64_t time_ms, bool expect = true) {
+    const int64_t stamp = arm_us + time_ms * 1000;
+    std::vector<uint8_t> data(block_bytes);
+    for (size_t i = 0; i < data.size(); ++i)
+      data[i] = 1 + (i + time_ms + 16) % 251;
+    if (expect) {
+      for (size_t i = 0; i < 256; ++i) {
+        const int64_t tick = stamp * 2 + i * 125;
+        const bool quiet = tick >= (arm_us + 160000) * 2 && tick <= (arm_us + 367999) * 2;
+        for (size_t b = 0; b < bytes_per_frame; ++b)
+          expected.push_back(quiet ? 0 : data[i * bytes_per_frame + b]);
+      }
+    }
+    physical.send(data, stamp);
+  };
+  mic.add_data_callback([&](const microphone::AudioCapture &block) {
+    received.insert(received.end(), block.data.begin(), block.data.end());
+    va_queued += block.data.size() / bytes_per_frame;
+  });
+
+  capture(-16);
+  set_time(2000);
+  mic.wake_detected();
+  va.running = true;
+  mic.wake_started();
+  mic.start();
+
+  const bool early_gate = mode == "credit";
+  const bool feedback_gate_first = mode == "gate-before-release";
+  const bool splice = mode == "splice";
+  const bool overflow = mode == "overflow";
+  const bool delayed = mode == "late-gate";
+  const int64_t gate_ms = early_gate || feedback_gate_first ? 40 :
+                          splice ? 312 : overflow ? 2080 : delayed ? 1200 : 700;
+  const int64_t run_ms = splice ? 450 : early_gate ? 700 : gate_ms + 2600;
+  bool drained_with_live_input = false;
+  for (int64_t t = 0; t <= run_ms; ++t) {
+    test_time_us = arm_us + t * 1000;
+    if (mode == "mute-pre-gate" && t == 80) {
+      mic.set_privacy_mute(true);
+      assert(mic.history_complete() && "privacy mute before STT_START must unbind the wake gate");
+      mic.set_privacy_mute(false);
+      advance_time(44);
+      mic.listening();
+      expected.clear();
+      capture(124);
+      mic.loop();
+      assert(received == expected && "a gate after privacy mute must not replay the canceled wake");
+      break;
+    }
+    if (t == 44)
+      player.publish(media_player::MEDIA_PLAYER_STATE_ANNOUNCING);
+    if (t == 200)
+      speaker.played(441, test_time_us);
+    if (t == 248)
+      speaker.played(441, test_time_us - 1);
+    if (t == 250)
+      player.publish(media_player::MEDIA_PLAYER_STATE_IDLE);
+    if (t == gate_ms) {
+      assert(received.empty() && "pre-roll must not reach VA before STT_START");
+      mic.listening();
+      if (overflow)
+        mic.loop();
+    }
+    if (t > gate_ms && !early_gate && !splice) {
+      va_queued -= std::min<size_t>(32, va_queued);
+      va.free_bytes = (8192 - va_queued) * sizeof(int16_t);
+    }
+    if (splice) {
+      if (t == 360) {
+        assert(received == expected && mic.queued_frames() == 0 && "splice needs an empty replay queue");
+        capture(360);
+        assert(received.size() == block_bytes && "in-window block must rejoin paced replay");
+      }
+      if (t == 384) {
+        capture(384);
+        assert(received == expected && "post-window block must pass through directly");
+      }
+    } else if (t % 16 == 0) {
+      // At STT_START there are 2080 ms of post-arm capture. The oldest 576 ms
+      // after the mute window must go, not the lookback or the muted frames.
+      capture(t, !overflow || t < 368 || t >= 944);
+    }
+    mic.loop();
+    if (feedback_gate_first && t < 310)
+      assert(received.empty() && "an open gate must not release audio while the chime hold is active");
+    if (early_gate && t >= 310)
+      assert(va_queued <= static_cast<size_t>((t - 310 + 256) * 16) &&
+             "pre-release time must not earn non-feedback replay credit");
+    if (!early_gate && !splice && t >= gate_ms) {
+      assert(va_queued <= 8192 && "feedback replay must fit the VA ring");
+      drained_with_live_input |= t > std::max<int64_t>(gate_ms, 310) && t % 16 == 0 && mic.queued_frames() == 0;
+    }
+  }
+
+  if (!early_gate && mode != "mute-pre-gate") {
+    assert(received == expected && "device-order replay must preserve the lookback and the exact mute window");
+    if (!splice)
+      assert(drained_with_live_input && "feedback catch-up must drain the queue while capture continues at 1x");
+    if (overflow) {
+      mic.finish_turn();
+      TurnDiagnostics snapshot;
+      assert(mic.take_diagnostics(snapshot));
+      assert(snapshot.values[DROPPED_MS] == 576 && snapshot.values[OVERFLOWS] == 36 &&
+             "late-gate overflow must count discarded post-window audio");
+    }
+  }
+  mic.stop();
+  voice_assistant::global_voice_assistant = nullptr;
+}
+#endif
+
 static void reconnect_emits_mic_open(bool allocation_fails) {
   PhysicalMicrophone physical;
   switch_::Switch wake_sound;
@@ -1261,6 +1600,18 @@ static void unarmed_turn_diagnostics(bool allocation_fails) {
 #endif
 
 int main(int argc, char **argv) {
+#ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
+  if (argc == 2 && std::string(argv[1]).starts_with("chime-device-")) {
+    wake_chime_device_order<TestMicrophone>(std::string(argv[1]).substr(13));
+    std::cout << "PASS " << argv[1] << '\n';
+    return 0;
+  }
+#endif
+  if (argc == 2 && std::string(argv[1]).starts_with("chime-")) {
+    wake_chime_hold<TestMicrophone>(std::string(argv[1]).substr(6));
+    std::cout << "PASS " << argv[1] << '\n';
+    return 0;
+  }
   if (argc == 2 && (std::string(argv[1]) == "wake-after-reply-cancel" ||
                     std::string(argv[1]) == "history-before-live-catch-up")) {
     ordinary_wake_replays_history(std::string(argv[1]) == "wake-after-reply-cancel");

@@ -47,6 +47,7 @@ public:
   T *allocate(size_t count) {
     return test_allocation_fails ? nullptr : static_cast<T *>(std::malloc(count * sizeof(T)));
   }
+  void deallocate(T *pointer, size_t) { std::free(pointer); }
 };
 namespace audio {
 class AudioStreamInfo {
@@ -67,6 +68,17 @@ private:
 };
 }
 namespace switch_ { class Switch { public: bool state{false}; }; }
+namespace speaker {
+class Speaker {
+ public:
+  template<typename F> void add_audio_output_callback(F callback) { callbacks_.add(callback); }
+  audio::AudioStreamInfo &get_audio_stream_info() { return stream_info_; }
+  void played(uint32_t frames, int64_t timestamp) { callbacks_.call(frames, timestamp); }
+ private:
+  audio::AudioStreamInfo stream_info_{16, 1, 22050};
+  CallbackManager<void(uint32_t, int64_t)> callbacks_;
+};
+}
 namespace api { class APIConnection { public: bool try_to_clear_buffer(bool) { return true; } }; }
 namespace voice_assistant {
 class VoiceAssistant {

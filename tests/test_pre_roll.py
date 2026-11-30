@@ -43,6 +43,7 @@ def validate(config):
 def test_optional_pre_roll_accepts_physical_stereo_source_and_measured_default_length():
     result = validate(component_config())
     assert result["pre_roll"]["length_ms"] == 200
+    assert result["pre_roll"]["wake_sound_mute"] is False
 
 
 @pytest.mark.parametrize("length", [0, -1, 1001])
@@ -68,6 +69,21 @@ def test_pre_roll_requires_wake_sound_reference():
     config = component_config()
     del config["pre_roll"]["wake_sound"]
     with pytest.raises(cv.Invalid, match="wake_sound"):
+        validate(config)
+
+
+def test_wake_chime_hold_refuses_a_lookback_outside_ring_capacity():
+    from esphome import config_validation as cv
+
+    config = component_config()
+    config["pre_roll"].update(
+        wake_sound_mute=True,
+        announcement_speaker="announcement_resampling_speaker",
+        announcement_player="external_media_player",
+        length_ms=1001,
+    )
+    config["pre_roll"]["buffer_feedback"] = True
+    with pytest.raises(cv.Invalid, match="length_ms"):
         validate(config)
 
 
@@ -168,6 +184,7 @@ def build_microphone_adapter(tmp_path, flags, audio_root):
         "core/helpers.h",
         "components/audio/audio.h",
         "components/switch/switch.h",
+        "components/speaker/speaker.h",
         "components/voice_assistant/voice_assistant.h",
         "components/api/api_connection.h",
     ):
@@ -264,6 +281,99 @@ def test_native_ordinary_wake_replays_history(plain_microphone_adapter, mode, tm
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert f"PASS {mode}\n" in result.stdout
+
+
+@pytest.fixture(scope="module")
+def chime_microphone_adapter(tmp_path_factory, native_audio_libs):
+    return build_microphone_adapter(
+        tmp_path_factory.mktemp("chime-microphone-adapter"),
+        ["-DUSE_ASSIST_LIVE_WAKE_SOUND_MUTE", "-DUSE_ASSIST_LIVE_DIAGNOSTICS"],
+        native_audio_libs,
+    )
+
+
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "window",
+        "idle-late",
+        "tail",
+        "timeout",
+        "no-announcement",
+        "limit",
+        "privacy",
+        "stop",
+        "cancel",
+        "error",
+        "disabled",
+        "switch-off",
+    ],
+)
+def test_native_wake_chime_hold(chime_microphone_adapter, mode, tmp_path):
+    result = subprocess.run(
+        [chime_microphone_adapter, f"chime-{mode}"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"PASS chime-{mode}\n" in result.stdout
+    if mode in ("window", "idle-late", "tail", "limit", "timeout", "no-announcement"):
+        assert (
+            f"chime_not_heard={int(mode in ('timeout', 'no-announcement'))}"
+            in result.stdout
+        )
+
+
+@pytest.fixture(scope="module")
+def chime_feedback_adapter(tmp_path_factory, native_audio_libs):
+    return build_microphone_adapter(
+        tmp_path_factory.mktemp("chime-feedback-adapter"),
+        [
+            "-DUSE_ASSIST_LIVE_WAKE_SOUND_MUTE",
+            "-DUSE_ASSIST_LIVE_DIAGNOSTICS",
+            "-DUSE_ASSIST_LIVE_PRE_ROLL_BUFFER_FEEDBACK",
+        ],
+        native_audio_libs,
+    )
+
+
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "gate-before-release",
+        "gate-after-release",
+        "late-gate",
+        "mute-pre-gate",
+        "splice",
+        "overflow",
+        "allocation",
+    ],
+)
+def test_native_wake_chime_device_order(chime_feedback_adapter, mode, tmp_path):
+    result = subprocess.run(
+        [chime_feedback_adapter, f"chime-device-{mode}"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=False,
+        text=True,
+        timeout=10,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_native_wake_chime_resets_time_credit(chime_microphone_adapter, tmp_path):
+    result = subprocess.run(
+        [chime_microphone_adapter, "chime-device-credit"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=False,
+        text=True,
+        timeout=10,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 @pytest.mark.parametrize("diagnostics", [False, True])
@@ -374,6 +484,94 @@ def resolved_config(path, tmp_path, *, verbose=False):
 
     ConfigLoader.add_constructor("!lambda", lambda_text)
     return yaml.load(result.stdout, Loader=ConfigLoader)
+
+
+@pytest.mark.parametrize(
+    ("speaker", "player", "feedback", "invalid"),
+    [
+        (
+            None,
+            "external_media_player",
+            True,
+            "wake_sound_mute requires announcement_speaker",
+        ),
+        (
+            "i2s_mics",
+            "external_media_player",
+            True,
+            "doesn't inherit from speaker::Speaker",
+        ),
+        (
+            "announcement_resampling_speaker",
+            None,
+            True,
+            "wake_sound_mute requires announcement_player",
+        ),
+        (
+            "announcement_resampling_speaker",
+            "i2s_mics",
+            True,
+            "doesn't inherit from media_player::MediaPlayer",
+        ),
+        (
+            "announcement_resampling_speaker",
+            "external_media_player",
+            False,
+            "wake_sound_mute requires buffer_feedback",
+        ),
+        ("announcement_resampling_speaker", "external_media_player", True, None),
+    ],
+)
+def test_resolved_wake_chime_mute_option(tmp_path, speaker, player, feedback, invalid):
+    fixture = ROOT / "tests/fixtures/voice-pe-reply-wake.yaml"
+    path = tmp_path / "chime.yaml"
+    source = (
+        f"packages:\n  history: !include {fixture}\n"
+        "assist_live:\n  pre_roll:\n    wake_sound_mute: true\n"
+        "    length_ms: 1000\n"
+        f"    buffer_feedback: {str(feedback).lower()}\n"
+    )
+    if speaker is not None:
+        source += f"    announcement_speaker: {speaker}\n"
+    if player is not None:
+        source += f"    announcement_player: {player}\n"
+    path.write_text(source)
+    if invalid is not None:
+        with pytest.raises(AssertionError, match=invalid):
+            resolved_config(path, tmp_path)
+        return
+    baseline = resolved_config(fixture, tmp_path)
+    enabled = resolved_config(path, tmp_path)
+    pre_roll = enabled["assist_live"]["pre_roll"]
+    assert pre_roll["wake_sound_mute"] is True
+    assert pre_roll["announcement_speaker"] == speaker
+    assert pre_roll["announcement_player"] == player
+
+    def chime_branch(config):
+        wake = config["micro_wake_word"]["on_wake_word_detected"]["then"]
+        timer = wake[1]["if"]["else"][0]["if"]["else"][0]["if"]["then"][0]["if"]
+        busy = timer["else"][0]["if"]
+        return wake[0], busy["else"][0]["if"]["else"]
+
+    event, start = chime_branch(baseline)
+    new_event, new_start = chime_branch(enabled)
+    assert event == new_event
+    assert start[0]["if"]["then"][1] == {"delay": "300ms"}
+    start[0]["if"]["then"][1] = {
+        "if": {
+            "condition": {
+                "lambda": "return !id(pre_roll_mic).wake_sound_hold_available();"
+            },
+            "then": [{"delay": "300ms"}],
+        }
+    }
+    start[0], start[1] = start[1], start[0]
+    assert start == new_start, (
+        "arm before the sound request and keep the stock wait only without the buffer"
+    )
+    assert baseline["script"] == enabled["script"], (
+        "reply restart and button scripts are unchanged"
+    )
 
 
 def stock_wake_config(tmp_path):

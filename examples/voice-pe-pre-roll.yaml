@@ -5,6 +5,7 @@ packages:
   history: !include pre-roll.yaml
 
 assist_live:
+  # See docs/pre-roll.md for `wake_sound_mute` and `buffer_feedback`.
   diagnostics:
     pre_roll_ms:
       name: "Pre-roll sent"

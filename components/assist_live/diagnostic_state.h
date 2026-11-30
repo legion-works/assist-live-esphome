@@ -5,6 +5,13 @@
 #include <cmath>
 
 namespace esphome::assist_live {
+#ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
+struct ChimeDiagnostics {
+  int32_t arm_to_chime_start_ms{0};
+  uint32_t chime_length_ms{0}, muted_ms{0}, hold_ms{0};
+  bool chime_not_heard{false};
+};
+#endif
 enum TurnSensor : size_t {
   PRE_ROLL_MS, REPLAY_GATE_DELAY_MS, HISTORY_TRIMMED_MS, OVERFLOWS, DROPPED_MS,
   FIRST_LIVE_QUEUE_MS, HISTORY_END_QUEUE_MS, TURN_END_QUEUE_MS, TURN_SENSOR_COUNT
@@ -17,6 +24,9 @@ struct TurnDiagnostics {
   std::array<float, TURN_SENSOR_COUNT> values{};
   uint32_t expired_gates{0};
   bool passthrough{false};
+#ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
+  ChimeDiagnostics chime;
+#endif
 };
 
 class DiagnosticState {
@@ -36,6 +46,9 @@ public:
         static_cast<float>(buffer.queue_delay_ms())};
     turn_.expired_gates = expired_gates_;
     turn_.passthrough = buffer.passthrough_reached();
+#ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
+    turn_.chime = {};
+#endif
     pending_ = true;
   }
   void finish_turn_without_buffer(bool gate_reached, bool direct_delivery) {
@@ -45,8 +58,14 @@ public:
     turn_.values[HISTORY_END_QUEUE_MS] = NAN;
     turn_.expired_gates = expired_gates_;
     turn_.passthrough = direct_delivery;
+#ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
+    turn_.chime = {};
+#endif
     pending_ = true;
   }
+#ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
+  void set_chime(const ChimeDiagnostics &chime) { turn_.chime = chime; }
+#endif
   bool take_turn(TurnDiagnostics &turn) {
     if (!pending_)
       return false;

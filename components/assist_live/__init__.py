@@ -13,8 +13,10 @@ from esphome.components import (
     media_player,
     microphone,
     sensor,
+    speaker,
     switch,
 )
+from esphome.config import iter_ids
 from esphome.const import (
     CONF_FORCE_UPDATE,
     CONF_ID,
@@ -139,6 +141,17 @@ def pre_roll_stream_limits(config):
     return config
 
 
+def validate_wake_sound_mute(config):
+    if config["wake_sound_mute"]:
+        if "announcement_speaker" not in config:
+            raise cv.Invalid("wake_sound_mute requires announcement_speaker")
+        if "announcement_player" not in config:
+            raise cv.Invalid("wake_sound_mute requires announcement_player")
+        if not config["buffer_feedback"]:
+            raise cv.Invalid("wake_sound_mute requires buffer_feedback: true")
+    return config
+
+
 PRE_ROLL_SCHEMA = cv.All(
     cv.Schema(
         {
@@ -147,9 +160,13 @@ PRE_ROLL_SCHEMA = cv.All(
             cv.Required("wake_sound"): cv.use_id(switch.Switch),
             cv.Optional("length_ms", default=200): cv.int_range(min=1, max=1000),
             cv.Optional("buffer_feedback", default=False): cv.boolean,
+            cv.Optional("wake_sound_mute", default=False): cv.boolean,
+            cv.Optional("announcement_speaker"): cv.use_id(speaker.Speaker),
+            cv.Optional("announcement_player"): cv.use_id(media_player.MediaPlayer),
         }
     ).extend(cv.COMPONENT_SCHEMA),
     pre_roll_stream_limits,
+    validate_wake_sound_mute,
 )
 
 TURN_DIAGNOSTICS = (
@@ -231,6 +248,31 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
+def stock_wake_chime_branches(actions, pre_roll):
+    mic_id = pre_roll[CONF_ID]
+    for index, action in enumerate(actions):
+        if (branch := action.get("if")) is None:
+            continue
+        condition = branch.get("condition", {}).get("switch.is_on", {})
+        tail = actions[index + 1 : index + 4]
+        chime = branch.get("then", [])
+        if (
+            str(condition.get(CONF_ID)) == str(pre_roll["wake_sound"])
+            and len(chime) == 2
+            and str(chime[0].get("script.execute", {}).get(CONF_ID)) == "play_sound"
+            and getattr(chime[1].get("delay"), "total_milliseconds", None) == 300
+            and len(tail) == 3
+            and getattr(tail[0].get("lambda"), "value", "").strip()
+            == f"id({mic_id}).wake_detected();"
+            and "voice_assistant.start" in tail[1]
+            and getattr(tail[2].get("lambda"), "value", "").strip()
+            == f"id({mic_id}).wake_started();"
+        ):
+            yield actions, index
+        for side in ("then", "else"):
+            yield from stock_wake_chime_branches(branch.get(side, []), pre_roll)
+
+
 def validate_pre_roll(config):
     if "pre_roll" not in config:
         return config
@@ -259,6 +301,42 @@ def validate_pre_roll(config):
         sample_rate=16000,
         audio_device_issue=True,
     )(pre_roll)
+    if pre_roll.get("wake_sound_mute"):
+        # The reply restart uses its own script. Change only the normal wake trigger.
+        try:
+            wake = full.get_config_for_path(
+                ["micro_wake_word", "on_wake_word_detected"]
+            )
+        except KeyError:
+            wake = {}
+        matches = list(stock_wake_chime_branches(wake.get("then", []), pre_roll))
+        if len(matches) != 1:
+            raise cv.Invalid("wake_sound_mute requires the stock Voice PE wake handler")
+        actions, index = matches[0]
+        delay = actions[index]["if"]["then"]
+        fallback = automation.validate_action_list(
+            [
+                {
+                    "if": {
+                        "condition": {
+                            "lambda": Lambda(
+                                f"return !id({pre_roll[CONF_ID]})"
+                                ".wake_sound_hold_available();"
+                            )
+                        },
+                        "then": [{"delay": "300ms"}],
+                    }
+                }
+            ]
+        )
+        # Final validation runs after ESPHome assigns automation IDs.
+        used = {item.id for item, _ in iter_ids(full) if item.is_declaration}
+        for item, _ in iter_ids(fallback):
+            if item.is_declaration:
+                used.add(item.resolve(used))
+        delay[-1:] = fallback
+        # The sound request can report ANNOUNCING as soon as it runs.
+        actions[index], actions[index + 1] = actions[index + 1], actions[index]
     # Stock sources have no IDs in YAML. List merging cannot replace them.
     for source in sources:
         source["microphone"] = ID(
@@ -316,6 +394,18 @@ async def to_code(config):
         await microphone.register_microphone(mic, pre_roll)
         cg.add(mic.set_source(await cg.get_variable(pre_roll["microphone"])))
         cg.add(mic.set_wake_sound(await cg.get_variable(pre_roll["wake_sound"])))
+        if pre_roll["wake_sound_mute"]:
+            cg.add_define("USE_ASSIST_LIVE_WAKE_SOUND_MUTE")
+            cg.add(
+                mic.set_announcement_speaker(
+                    await cg.get_variable(pre_roll["announcement_speaker"])
+                )
+            )
+            cg.add(
+                mic.set_announcement_player(
+                    await cg.get_variable(pre_roll["announcement_player"])
+                )
+            )
         cg.add(mic.set_length_ms(pre_roll["length_ms"]))
         cg.add(mic.set_parent(component))
         cg.add(component.set_pre_roll(mic))
