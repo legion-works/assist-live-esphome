@@ -31,7 +31,7 @@ packages:
     refresh: never
 
 esphome:
-  min_version: 2026.11.1
+  min_version: 2026.11.2
   name: assist-live-probe
   includes: [transport_probe.h]
   on_loop:

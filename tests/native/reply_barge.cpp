@@ -163,7 +163,7 @@ void on_error() { ERROR_BODY }
 std::string scenario;
 void chime_wait() {
   const auto deadline = now + 300;
-  // ESPHome 2026.11.1 runs due timers before wake dispatch in the component loop.
+  // ESPHome 2026.11.2 runs due timers before wake dispatch in the component loop.
   // See core/application.h:735,779 and components/micro_wake_word/micro_wake_word.cpp:495-506.
   now = deadline - 1;
   assist_live_restart_reply_wake.poll();

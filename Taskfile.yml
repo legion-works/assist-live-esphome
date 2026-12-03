@@ -1,7 +1,7 @@
 version: '3'
 
 vars:
-  ESPHOME_VERSION: '2026.11.1'
+  ESPHOME_VERSION: '2026.11.2'
   WORK_ROOT:
     sh: 'printf "%s" "${ESPHOME_WORK_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/assist-live-esphome}"'
 

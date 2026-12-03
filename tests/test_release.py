@@ -1038,7 +1038,7 @@ def component_versions(tmp_path):
     )
     version_header = tmp_path / "src/esphome/core/version.h"
     version_header.parent.mkdir(parents=True)
-    version_header.write_text('#pragma once\n#define ESPHOME_VERSION "2026.11.1"\n')
+    version_header.write_text('#pragma once\n#define ESPHOME_VERSION "2026.11.2"\n')
 
 
 @pytest.mark.parametrize("offset", [0, 4096])
@@ -1081,10 +1081,10 @@ def test_compile_checks_component_versions(tmp_path, change):
 @pytest.mark.parametrize(
     "version,expected",
     [
-        ("2026.11.1", []),
+        ("2026.11.2", []),
         (
-            "2026.11.2",
-            ["ESPHome version mismatch: expected 2026.11.1, found 2026.11.2"],
+            "2026.11.1",
+            ["ESPHome version mismatch: expected 2026.11.2, found 2026.11.1"],
         ),
         (None, ["cannot read built ESPHome version: src/esphome/core/version.h"]),
     ],
@@ -1101,7 +1101,7 @@ def test_compile_checks_esphome_version_in_build_root(tmp_path, version, expecte
     logs = tmp_path / "logs"
     logs.mkdir()
     log = logs / "compile.log"
-    log.write_text("INFO ESPHome 2026.11.1\nINFO Successfully compiled program.\n")
+    log.write_text("INFO ESPHome 2026.11.2\nINFO Successfully compiled program.\n")
     assert check_log(log, compile_log=True, build_root=tmp_path) == expected
 
 
@@ -1123,7 +1123,7 @@ def test_compile_uses_changed_esphome_project_pin(
 
     header.write_text(prior_header)
     assert check_release.check_log(log, compile_log=True) == [
-        "ESPHome version mismatch: expected 2027.2.3, found 2026.11.1"
+        "ESPHome version mismatch: expected 2027.2.3, found 2026.11.2"
     ]
 
 
@@ -1134,7 +1134,7 @@ def test_compile_refuses_conflicting_esphome_version_definitions(
 
     header = tmp_path / "src/esphome/core/version.h"
     with header.open("a") as stream:
-        stream.write('#define ESPHOME_VERSION "2026.11.2"\n')
+        stream.write('#define ESPHOME_VERSION "2026.11.1"\n')
     log = tmp_path / "compile.log"
     log.write_text("INFO Successfully compiled program.\n")
     assert check_log(log, compile_log=True) == [

@@ -35,7 +35,7 @@ Other speakers can make a different value necessary.
 `buffer_feedback` defaults to `false` and keeps the time-based replay estimate.
 Set it to `true` only with an ESPHome version that supplies `VoiceAssistant::get_microphone_buffer_free()`.
 An `external_components` override of `voice_assistant` can also supply this public interface.
-Stock ESPHome 2026.11.1 does not supply it.
+Stock ESPHome 2026.11.2 does not supply it.
 The option adds `USE_VOICE_ASSISTANT_MICROPHONE_BUFFER_STATE` to enable the interface.
 
 The pinned Python configuration interface cannot find this C++ getter.
@@ -52,7 +52,7 @@ The virtual microphone is a public C++ `microphone::Microphone` subclass.
 Its ID is not a candidate for automatic microphone selection.
 Only the component connects VA to that ID.
 
-The public ESPHome 2026.11.1 `FINAL_VALIDATE_SCHEMA` context supplies the configuration.
+The public ESPHome 2026.11.2 `FINAL_VALIDATE_SCHEMA` context supplies the configuration.
 The examined core validators do not change microphone IDs.
 After an ESPHome upgrade, the resolved-config and generated-code checks must give satisfactory results before use.
 
@@ -278,7 +278,7 @@ A long stall drops the oldest full 16 ms units and increments the overflow and d
 Dropped history does not contribute to `pre_roll_ms`.
 A satisfactory device test must have 0 queue overflows and 0 dropped frames.
 
-Stock ESPHome 2026.11.1 has no public interface for VA ring occupancy.
+Stock ESPHome 2026.11.2 has no public interface for VA ring occupancy.
 The fallback estimate is not proof that a stock ring cannot overflow during a network stall.
 The opt-in public interface supplies free space, not a record of each audio-consumption operation.
 The component does not access `protected` VA members.
@@ -348,16 +348,16 @@ The native and compile gates do not include a device test.
 ## Sources
 
 - [Stock wake handler](https://github.com/esphome/home-assistant-voice-pe/blob/2644f4c794271d735d182ca7ebf899ed46164f4e/home-assistant-voice.yaml#L1739-L1780): the usual branch starts VA after the mute, timer, stop, and announcement decisions.
-- [VA microphone enable](https://github.com/esphome/esphome/blob/3f5bf1bbae1b1ec51d5e010e6eff7590f5911dee/esphome/components/voice_assistant/voice_assistant.cpp#L328-L350): the loop starts microphone sources in `START_MICROPHONE`.
-- [Public STT signal](https://github.com/esphome/esphome/blob/3f5bf1bbae1b1ec51d5e010e6eff7590f5911dee/esphome/components/voice_assistant/voice_assistant.cpp#L862-L865): STT start calls `on_listening`.
-- [Configuration validation](https://github.com/esphome/esphome/blob/3f5bf1bbae1b1ec51d5e010e6eff7590f5911dee/esphome/config.py#L1230-L1242): the public context holds the validated result object.
-- [Code generation](https://github.com/esphome/esphome/blob/3f5bf1bbae1b1ec51d5e010e6eff7590f5911dee/esphome/__main__.py#L812-L823): `to_code` receives sections from `CORE.config`.
-- [Public start request](https://github.com/esphome/esphome/blob/3f5bf1bbae1b1ec51d5e010e6eff7590f5911dee/esphome/components/voice_assistant/voice_assistant.cpp#L726-L738): `request_start` supplies no start-origin token.
-- [Public active state](https://github.com/esphome/esphome/blob/3f5bf1bbae1b1ec51d5e010e6eff7590f5911dee/esphome/components/voice_assistant/voice_assistant.h#L182): `is_running` includes microphone-start and microphone-stop states.
-- [Default loop interval](https://github.com/esphome/esphome/blob/3f5bf1bbae1b1ec51d5e010e6eff7590f5911dee/esphome/core/application.h#L529): the nominal interval is 16 ms.
-- [Stock source pairing](https://github.com/esphome/esphome/blob/3f5bf1bbae1b1ec51d5e010e6eff7590f5911dee/esphome/components/microphone/microphone_source.cpp#L24-L37): an enabled source does not forward the next start.
-- [Ring allocation and clearing](https://github.com/esphome/esphome/blob/3f5bf1bbae1b1ec51d5e010e6eff7590f5911dee/esphome/components/voice_assistant/voice_assistant.cpp#L135-L188): VA makes the two rings before the start request to HA.
-- [Audio callbacks](https://github.com/esphome/esphome/blob/3f5bf1bbae1b1ec51d5e010e6eff7590f5911dee/esphome/components/voice_assistant/voice_assistant.cpp#L46-L63): each source writes only to its live ring.
-- [Response end](https://github.com/esphome/esphome/blob/3f5bf1bbae1b1ec51d5e010e6eff7590f5911dee/esphome/components/voice_assistant/voice_assistant.cpp#L534-L555): VA waits while its announcement plays. If playback did not start before the timeout, VA goes to `IDLE` without a follow-up turn.
-- [Run-end selection](https://github.com/esphome/esphome/blob/3f5bf1bbae1b1ec51d5e010e6eff7590f5911dee/esphome/components/voice_assistant/voice_assistant.cpp#L983-L997): with no pending TTS response, VA waits for the microphone to stop before it goes to `IDLE`.
-- [API log writes](https://github.com/esphome/esphome/blob/3f5bf1bbae1b1ec51d5e010e6eff7590f5911dee/esphome/components/api/api_server.cpp#L775-L785): if the API cannot send a log message, it does not try again.
+- [VA microphone enable](https://github.com/esphome/esphome/blob/c407b715e5d1e75bab42e78cecb0e46e2b54ab8f/esphome/components/voice_assistant/voice_assistant.cpp#L328-L350): the loop starts microphone sources in `START_MICROPHONE`.
+- [Public STT signal](https://github.com/esphome/esphome/blob/c407b715e5d1e75bab42e78cecb0e46e2b54ab8f/esphome/components/voice_assistant/voice_assistant.cpp#L862-L865): STT start calls `on_listening`.
+- [Configuration validation](https://github.com/esphome/esphome/blob/c407b715e5d1e75bab42e78cecb0e46e2b54ab8f/esphome/config.py#L1230-L1242): the public context holds the validated result object.
+- [Code generation](https://github.com/esphome/esphome/blob/c407b715e5d1e75bab42e78cecb0e46e2b54ab8f/esphome/__main__.py#L812-L823): `to_code` receives sections from `CORE.config`.
+- [Public start request](https://github.com/esphome/esphome/blob/c407b715e5d1e75bab42e78cecb0e46e2b54ab8f/esphome/components/voice_assistant/voice_assistant.cpp#L726-L738): `request_start` supplies no start-origin token.
+- [Public active state](https://github.com/esphome/esphome/blob/c407b715e5d1e75bab42e78cecb0e46e2b54ab8f/esphome/components/voice_assistant/voice_assistant.h#L182): `is_running` includes microphone-start and microphone-stop states.
+- [Default loop interval](https://github.com/esphome/esphome/blob/c407b715e5d1e75bab42e78cecb0e46e2b54ab8f/esphome/core/application.h#L529): the nominal interval is 16 ms.
+- [Stock source pairing](https://github.com/esphome/esphome/blob/c407b715e5d1e75bab42e78cecb0e46e2b54ab8f/esphome/components/microphone/microphone_source.cpp#L24-L37): an enabled source does not forward the next start.
+- [Ring allocation and clearing](https://github.com/esphome/esphome/blob/c407b715e5d1e75bab42e78cecb0e46e2b54ab8f/esphome/components/voice_assistant/voice_assistant.cpp#L135-L188): VA makes the two rings before the start request to HA.
+- [Audio callbacks](https://github.com/esphome/esphome/blob/c407b715e5d1e75bab42e78cecb0e46e2b54ab8f/esphome/components/voice_assistant/voice_assistant.cpp#L46-L63): each source writes only to its live ring.
+- [Response end](https://github.com/esphome/esphome/blob/c407b715e5d1e75bab42e78cecb0e46e2b54ab8f/esphome/components/voice_assistant/voice_assistant.cpp#L534-L555): VA waits while its announcement plays. If playback did not start before the timeout, VA goes to `IDLE` without a follow-up turn.
+- [Run-end selection](https://github.com/esphome/esphome/blob/c407b715e5d1e75bab42e78cecb0e46e2b54ab8f/esphome/components/voice_assistant/voice_assistant.cpp#L983-L997): with no pending TTS response, VA waits for the microphone to stop before it goes to `IDLE`.
+- [API log writes](https://github.com/esphome/esphome/blob/c407b715e5d1e75bab42e78cecb0e46e2b54ab8f/esphome/components/api/api_server.cpp#L775-L785): if the API cannot send a log message, it does not try again.

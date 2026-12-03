@@ -82,7 +82,7 @@ WARNING_BASELINE = {
     "WARNING GPIO45 is a strapping pin and should only be used for I/O with care.",
 }
 
-# The clean ESPHome 2026.11.1 build records these component versions in
+# The clean ESPHome 2026.11.2 build records these component versions in
 # dependencies.lock and managed_components/<component>/idf_component.yml.
 # A component-relative path prevents these messages from hiding local warnings.
 COMPILER_BASELINE = {

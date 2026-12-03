@@ -2610,3 +2610,12 @@ Native tests compare PCM before, in, and after the unshifted and 300 ms mute int
 They check that replay waits for the end of the mute interval and for the speaker to be quiet.
 They also check the 1000 ms and 1500 ms limits. The enabled Voice PE fixture compiled with ESPHome `2026.11.1`.
 The selected test files gave `242 passed`. Five isolated code faults caused test failures.
+
+## ESPHome 2026.11.2 (2026-12-03)
+
+The lock file and CI use ESPHome `2026.11.2`. The Voice PE package stays at `26.9.0`.
+The clean build records ESP-IDF `5.5.6`, `micro-opus` `0.4.1`, and `esp-tflite-micro` `1.3.3~1`.
+
+The test suite gave `429 passed` on Python `3.14.3` and `3.12.13`. This includes the native C++ tests.
+The UDP, WebSocket, reply-wake pre-roll, and transport probe builds gave satisfactory results with no new warnings.
+No test used a device.
