@@ -35,7 +35,7 @@ public:
   void set_announcement_speaker(speaker::Speaker *value) { announcement_speaker_ = value; }
   void set_announcement_player(media_player::MediaPlayer *value) { announcement_player_ = value; }
   void set_wake_sound_mute_delay_ms(uint32_t value) { wake_sound_mute_delay_ms_ = value; }
-  bool wake_sound_hold_available() const { return capture_blocks_ != nullptr; }
+  bool wake_sound_mute_available() const { return capture_blocks_ != nullptr; }
 #endif
   void set_length_ms(uint32_t value) { length_ms_ = value; }
   void set_parent(AssistLiveComponent *value) { parent_ = value; }
@@ -89,24 +89,29 @@ protected:
   bool turn_active_{false}, wake_bound_{false};
   bool privacy_mute_{false}, effective_mute_{false}, passthrough_{false};
 #ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
-  struct ChimeHold {
+  struct ChimeTurn {
     int64_t arm_us;
     int64_t start_ticks{0}, end_us{0};
-    int64_t latest_capture_tick{0};
     std::optional<int64_t> last_callback_us{}, announcement_end_us{};
-    bool holding{true}, cancelled{false}, announcement_seen{false};
+    std::optional<int64_t> last_delivery_us{};
+    bool closed{false}, cancelled{false}, announcement_seen{false};
+    bool later_announcement_seen{false};
     ChimeDiagnostics diagnostics{};
   };
   void chime_played_(uint32_t frames, int64_t timestamp);
   void chime_player_state_(media_player::MediaPlayerState state);
-  void update_chime_hold_(int64_t now);
-  void cancel_chime_hold_();
+  void expire_chime_(int64_t now);
+  void close_chime_(bool not_heard);
+  void update_chime_window_();
+  void cancel_chime_();
+  int64_t release_horizon_(int64_t now) const;
+  void record_chime_delivery_(int64_t now, int64_t first_tick);
   bool chime_wake_() const { return chime_ && !chime_->cancelled; }
   speaker::Speaker *announcement_speaker_{nullptr};
   media_player::MediaPlayer *announcement_player_{nullptr};
   PreRollBuffer::CaptureBlock *capture_blocks_{nullptr};
   uint32_t wake_sound_mute_delay_ms_{300};
-  std::optional<ChimeHold> chime_;
+  std::optional<ChimeTurn> chime_;
 #endif
 #ifdef USE_ASSIST_LIVE_DIAGNOSTICS
   DiagnosticState diagnostics_;

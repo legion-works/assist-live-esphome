@@ -324,7 +324,7 @@ def validate_pre_roll(config):
                         "condition": {
                             "lambda": Lambda(
                                 f"return !id({pre_roll[CONF_ID]})"
-                                ".wake_sound_hold_available();"
+                                ".wake_sound_mute_available();"
                             )
                         },
                         "then": [{"delay": "300ms"}],

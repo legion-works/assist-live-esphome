@@ -72,7 +72,7 @@ public:
       const size_t frames = std::min(count, CAPTURE_BLOCK_FRAMES);
       while (pending() + frames > capacity_ || (free_ == NO_BLOCK && used_slots_ == slots_)) {
         const auto history_left = history_remaining();
-        const auto drop = preserve_lookback_ ? discard_held_() :
+        const auto drop = preserve_lookback_ ? discard_wake_bridge_() :
                                              discard_front_(std::min(pending(), block_frames()));
         if (drop == 0)
           return;
@@ -102,9 +102,12 @@ public:
     }
   }
 
-  void protect_held_lookback() { preserve_lookback_ = true; lookback_frames_ = pending(); }
-  void start_held_wake(uint64_t now) { start_(now, false, true); }
-  void resume_replay(uint64_t now) { start_ms_ = next_ms_ = now; }
+  void protect_wake_lookback() { preserve_lookback_ = true; lookback_frames_ = pending(); }
+  void start_chime_wake(uint64_t now) { start_(now, false, true); }
+  void set_release_horizon(int64_t tick) { release_tick_ = tick; }
+  int64_t next_capture_tick() const {
+    return first_ == NO_BLOCK ? 0 : frame_tick_(blocks_[first_], blocks_[first_].begin);
+  }
 
   void set_mute_window(int64_t begin, int64_t end) {
     mute_begin_ = begin;
@@ -119,18 +122,18 @@ public:
 #endif
 
  private:
-  void start_(uint64_t now, bool wake_sound, bool held_wake) {
-    if (!armed_ || wake_sound || muted_ || (!held_wake && now - detection_ms_ > MAX_ARM_TO_START_MS)) {
+  void start_(uint64_t now, bool wake_sound, bool chime_wake) {
+    if (!armed_ || wake_sound || muted_ || (!chime_wake && now - detection_ms_ > MAX_ARM_TO_START_MS)) {
       discard_front_(pending());
       detection_ms_ = 0;
       dropped_ = dropped_history_ = overflows_ = trimmed_ = 0;
     }
-    trimmed_ = !held_wake && pending() > rate_ ? pending() - rate_ : 0;
+    trimmed_ = !chime_wake && pending() > rate_ ? pending() - rate_ : 0;
     discard_front_(trimmed_);
 #ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
     preserve_lookback_ = false;
 #endif
-    // Report a maximum of 1000 ms of history even if a held wake has a long bridge.
+    // Report a maximum of 1000 ms of history even if the replay gate is late.
     history_end_ = std::min<uint64_t>(write_, read_ + rate_);
     armed_ = false;
     active_ = true;
@@ -159,6 +162,7 @@ public:
     armed_ = active_ = listening_ = false;
 #ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
     mute_begin_ = mute_end_ = 0;
+    release_tick_ = INT64_MAX;
     muted_frames_ = 0;
 #endif
   }
@@ -193,6 +197,24 @@ private:
     if (!active_ || !listening_ || !ready || muted_ || now < next_ms_)
       return 0;
     size_t count = std::min({pending(), maximum, block_frames()});
+#ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
+    if (blocks_ != nullptr && release_tick_ != INT64_MAX) {
+      size_t eligible = 0;
+      for (auto slot = first_; slot != NO_BLOCK && eligible < count; slot = blocks_[slot].next) {
+        const auto &block = blocks_[slot];
+        const auto first = frame_tick_(block, block.begin);
+        if (first != 0 && first > release_tick_)
+          break;
+        const auto frames = std::min<size_t>(block.end - block.begin, count - eligible);
+        const auto available = first == 0 ? frames : std::min<size_t>(frames,
+            (release_tick_ - first) / CAPTURE_TICKS_PER_FRAME + 1);
+        eligible += available;
+        if (available != frames)
+          break;
+      }
+      count = eligible;
+    }
+#endif
     if (feedback) {
       const size_t reserve = MAX_EXTRA_BACKLOG_MS * rate_ / 1000;
       if (free_frames < reserve + count)
@@ -206,7 +228,7 @@ private:
     }
     if (count == 0)
       return 0;
-  const size_t historical = std::min<uint64_t>(count, history_remaining());
+    const size_t historical = std::min<uint64_t>(count, history_remaining());
     for (size_t i = 0; i < count; ++i) {
 #ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
       if (blocks_ != nullptr) {
@@ -321,7 +343,7 @@ public:
     return frames;
   }
 
-  size_t discard_held_() {
+  size_t discard_wake_bridge_() {
     size_t lookback = lookback_frames_;
     size_t fallback = NO_BLOCK, fallback_prev = NO_BLOCK, fallback_start = 0;
     size_t prev = NO_BLOCK;
@@ -345,7 +367,7 @@ public:
         return drop_block_tail_(prev, slot, offset);
       }
     }
-    // A full queue can end inside the chime window at the hold limit.
+    // A full queue can end inside the chime window before the replay gate.
     return fallback == NO_BLOCK ? 0 : drop_block_tail_(fallback_prev, fallback, fallback_start);
   }
 
@@ -366,6 +388,7 @@ public:
   size_t lookback_frames_{0};
   bool preserve_lookback_{false};
   int64_t mute_begin_{0}, mute_end_{0};
+  int64_t release_tick_{INT64_MAX};
   size_t muted_frames_{0};
 #endif
 };

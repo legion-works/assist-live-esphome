@@ -8,7 +8,7 @@ namespace esphome::assist_live {
 #ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
 struct ChimeDiagnostics {
   int32_t arm_to_chime_start_ms{0};
-  uint32_t chime_length_ms{0}, muted_ms{0}, hold_ms{0};
+  uint32_t chime_length_ms{0}, muted_ms{0}, max_lag_ms{0}, max_gap_ms{0};
   uint32_t wake_sound_mute_delay_ms{0};
   bool chime_not_heard{false};
 };

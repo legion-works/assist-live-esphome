@@ -311,23 +311,44 @@ def chime_microphone_adapter(tmp_path_factory, native_audio_libs):
 @pytest.mark.parametrize(
     "mode",
     [
-        "window",
-        "shifted",
-        "stalled",
-        "idle-late",
-        "tail",
-        "timeout",
-        "no-announcement",
-        "limit",
-        "privacy",
+        "field",
+        "zero-delay",
+        "stuck",
+        "close-limit",
+        "first-gap",
+        "late-report",
+        "no-chime",
+        "second-announcement",
+        "prior-output",
+        "late-gate",
+        "mute",
         "stop",
-        "cancel",
         "error",
-        "disabled",
-        "switch-off",
+        "cancel",
     ],
 )
-def test_native_wake_chime_hold(chime_microphone_adapter, mode, tmp_path):
+def test_native_wake_chime_streams(chime_feedback_adapter, mode, tmp_path):
+    result = subprocess.run(
+        [chime_feedback_adapter, f"chime-stream-{mode}"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=False,
+        text=True,
+        timeout=10,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "hold_ms=" not in result.stdout
+    assert "max_lag_ms=" in result.stdout and "max_gap_ms=" in result.stdout
+    assert result.stdout.count("Wake sound callback limit reached") == int(
+        mode in ("stuck", "close-limit")
+    )
+
+
+@pytest.mark.parametrize(
+    "mode",
+    ["disabled", "switch-off"],
+)
+def test_native_wake_chime_bypass(chime_microphone_adapter, mode, tmp_path):
     result = subprocess.run(
         [chime_microphone_adapter, f"chime-{mode}"],
         cwd=tmp_path,
@@ -338,24 +359,6 @@ def test_native_wake_chime_hold(chime_microphone_adapter, mode, tmp_path):
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert f"PASS chime-{mode}\n" in result.stdout
-    if mode in (
-        "window",
-        "idle-late",
-        "tail",
-        "limit",
-        "timeout",
-        "no-announcement",
-        "shifted",
-    ):
-        assert (
-            f"chime_not_heard={int(mode in ('timeout', 'no-announcement'))}"
-            in result.stdout
-        )
-    if mode in ("window", "shifted"):
-        assert (
-            f"wake_sound_mute_delay_ms={300 if mode == 'shifted' else 0}"
-            in result.stdout
-        )
 
 
 @pytest.fixture(scope="module")
@@ -374,11 +377,7 @@ def chime_feedback_adapter(tmp_path_factory, native_audio_libs):
 @pytest.mark.parametrize(
     "mode",
     [
-        "gate-before-release",
-        "gate-after-release",
-        "late-gate",
         "mute-pre-gate",
-        "splice",
         "overflow",
         "allocation",
     ],
@@ -386,18 +385,6 @@ def chime_feedback_adapter(tmp_path_factory, native_audio_libs):
 def test_native_wake_chime_device_order(chime_feedback_adapter, mode, tmp_path):
     result = subprocess.run(
         [chime_feedback_adapter, f"chime-device-{mode}"],
-        cwd=tmp_path,
-        capture_output=True,
-        check=False,
-        text=True,
-        timeout=10,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-
-
-def test_native_wake_chime_resets_time_credit(chime_microphone_adapter, tmp_path):
-    result = subprocess.run(
-        [chime_microphone_adapter, "chime-device-credit"],
         cwd=tmp_path,
         capture_output=True,
         check=False,
@@ -591,7 +578,7 @@ def test_resolved_wake_chime_mute_option(tmp_path, speaker, player, feedback, in
     start[0]["if"]["then"][1] = {
         "if": {
             "condition": {
-                "lambda": "return !id(pre_roll_mic).wake_sound_hold_available();"
+                "lambda": "return !id(pre_roll_mic).wake_sound_mute_available();"
             },
             "then": [{"delay": "300ms"}],
         }

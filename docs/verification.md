@@ -2611,6 +2611,14 @@ They check that replay waits for the end of the mute interval and for the speake
 They also check the 1000 ms and 1500 ms limits. The enabled Voice PE fixture compiled with ESPHome `2026.11.1`.
 The selected test files gave `242 passed`. Five isolated code faults caused test failures.
 
+## Continuous wake sound mute
+
+In three Voice PE trials with the prior firmware, STT got no audio. One device log showed a 685 ms hold.
+The server stopped input with `input_end_cause=stall` and no PCM bytes. Its no-audio limit is 600 ms.
+The native regression uses the measured wake sound timing and opens the replay gate 14 ms after arm.
+It checks for live PCM in 16 ms, less than 100 ms between audio outputs, and the correct mute interval.
+The largest interval between audio outputs in this test was 16 ms. The enabled fixture compiled with ESPHome `2026.11.2`.
+
 ## ESPHome 2026.11.2 (2026-12-03)
 
 The lock file and CI use ESPHome `2026.11.2`. The Voice PE package stays at `26.9.0`.

@@ -17,8 +17,9 @@ static const char *const TAG = "assist_live.pre_roll";
 static constexpr int64_t CHIME_LEAD_US = 20000;
 static constexpr int64_t CHIME_TAIL_US = 120000;
 static constexpr int64_t CHIME_QUIET_US = 60000;
+static constexpr int64_t CHIME_REPORT_SLACK_US = CHIME_QUIET_US;
 static constexpr int64_t CHIME_FIRST_CALLBACK_LIMIT_US = 1000000;
-static constexpr int64_t CHIME_HOLD_LIMIT_US = 1500000;
+static constexpr int64_t CHIME_CLOSE_LIMIT_US = 1500000;
 // At 16 kHz, a frame lasts 62.5 us. Use half-microsecond ticks at the window edges.
 static constexpr int64_t TICKS_PER_US = 2;
 #endif
@@ -38,7 +39,7 @@ void PreRollMicrophone::setup() {
     const bool chime_enabled = announcement_speaker_ != nullptr && announcement_player_ != nullptr;
     size_t slots = 0;
     if (chime_enabled) {
-      capacity_ = (length_ms_ + CHIME_HOLD_LIMIT_US / 1000 + 16) * 16;
+      capacity_ = (length_ms_ + CHIME_CLOSE_LIMIT_US / 1000 + 16) * 16;
       const auto block = PreRollBuffer::CAPTURE_BLOCK_FRAMES;
       // A partial block at the start of the lookback can occupy one more slot.
       slots = (capacity_ + block - 1) / block + 1;
@@ -83,7 +84,7 @@ void PreRollMicrophone::update_mute_() {
   effective_mute_ = muted;
 #ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
   if (muted && chime_wake_()) {
-    cancel_chime_hold_();
+    cancel_chime_();
     wake_bound_ = false;
   }
 #endif
@@ -129,13 +130,21 @@ void PreRollMicrophone::receive_(const microphone::AudioCapture &capture) {
 #ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
   const size_t frame_count = data.size() / sizeof(StereoFrame);
   const int64_t first_tick = capture.capture_time_us * TICKS_PER_US;
-  if (chime_wake_() && passthrough_ && frame_count != 0 &&
-      buffer_->overlaps_mute_window(first_tick, first_tick + static_cast<int64_t>(frame_count - 1) *
-                                                           PreRollBuffer::CAPTURE_TICKS_PER_FRAME))
-    passthrough_ = false;
+  const int64_t now_us = chime_ ? esp_timer_get_time() : 0;
+  if (chime_wake_() && passthrough_ && first_tick != 0 && frame_count != 0) {
+    expire_chime_(now_us);
+    const int64_t last_tick = first_tick + static_cast<int64_t>(frame_count - 1) *
+                                              PreRollBuffer::CAPTURE_TICKS_PER_FRAME;
+    if (last_tick > release_horizon_(now_us) || buffer_->overlaps_mute_window(first_tick, last_tick))
+      passthrough_ = false;
+  }
 #endif
   if (listeners_ != 0 && !arm_pending_ && !wake_bound_ &&
       (idle || passthrough_ || effective_mute_)) {
+#ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
+    if (frame_count != 0)
+      record_chime_delivery_(now_us, first_tick);
+#endif
     deliver_(capture);
     if (turn_active_)
       buffer_->account_passthrough(data.size() / sizeof(StereoFrame));
@@ -155,10 +164,6 @@ void PreRollMicrophone::push_frames_(const microphone::AudioCapture &capture) {
     const auto frames = data.size() / sizeof(StereoFrame);
     const auto first_tick = capture.capture_time_us * TICKS_PER_US;
     buffer_->push_timed_block(data.data(), frames, first_tick);
-    if (chime_ && chime_->holding && first_tick > 0 && frames != 0) {
-      const auto last_tick = first_tick + static_cast<int64_t>(frames - 1) * PreRollBuffer::CAPTURE_TICKS_PER_FRAME;
-      chime_->latest_capture_tick = std::max(chime_->latest_capture_tick, last_tick);
-    }
     return;
   }
 #endif
@@ -192,9 +197,9 @@ void PreRollMicrophone::wake_detected() {
   }
   if (wake_sound_->state) {
 #ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
-    if (!wake_sound_hold_available())
+    if (!wake_sound_mute_available())
       return;
-    chime_.emplace(ChimeHold{esp_timer_get_time()});
+    chime_.emplace(ChimeTurn{esp_timer_get_time()});
     chime_->diagnostics.wake_sound_mute_delay_ms = wake_sound_mute_delay_ms_;
 #else
     return;
@@ -207,7 +212,7 @@ void PreRollMicrophone::wake_detected() {
   buffer_->arm(arm_ms_);
 #ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
   if (chime_wake_())
-    buffer_->protect_held_lookback();
+    buffer_->protect_wake_lookback();
 #endif
   ESP_LOGD(TAG, "Wake detection device_ms=%" PRIu64, buffer_->detection_ms());
 }
@@ -245,11 +250,11 @@ void PreRollMicrophone::wake_started() {
     return;
   arm_pending_ = false;
   auto *va = voice_assistant::global_voice_assistant;
-  bool wake_sound_without_hold = wake_sound_->state;
+  bool unfiltered_wake_sound = wake_sound_->state;
 #ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
-  wake_sound_without_hold &= !chime_wake_();
+  unfiltered_wake_sound &= !chime_wake_();
 #endif
-  if (va == nullptr || !va->is_running() || effective_mute_ || wake_sound_without_hold) {
+  if (va == nullptr || !va->is_running() || effective_mute_ || unfiltered_wake_sound) {
     buffer_->stop();
 #ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
     chime_.reset();
@@ -306,7 +311,8 @@ void PreRollMicrophone::listening() {
   arm_to_start_ms_ = now - arm_ms_;
 #ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
   if (chime_wake_()) {
-    buffer_->start_held_wake(now);
+    chime_->last_delivery_us = esp_timer_get_time();
+    buffer_->start_chime_wake(now);
     buffer_->listen();
     wake_bound_ = false;
     return;
@@ -326,8 +332,9 @@ void PreRollMicrophone::listening() {
 void PreRollMicrophone::chime_played_(uint32_t frames, int64_t timestamp) {
   LockGuard lock(mutex_);
   const int64_t now = esp_timer_get_time();
-  update_chime_hold_(now);
-  if (!chime_ || !chime_->holding || frames == 0 || timestamp <= 0)
+  expire_chime_(now);
+  if (!chime_ || chime_->closed || !chime_->announcement_seen || chime_->later_announcement_seen ||
+      frames == 0 || timestamp <= 0)
     return;
   const int64_t end_ticks = timestamp * TICKS_PER_US;
   if (!chime_->last_callback_us) {
@@ -342,59 +349,86 @@ void PreRollMicrophone::chime_played_(uint32_t frames, int64_t timestamp) {
   chime_->end_us = timestamp;
   chime_->last_callback_us = now;
   chime_->diagnostics.chime_length_ms = (end_ticks - chime_->start_ticks) / (1000 * TICKS_PER_US);
+  update_chime_window_();
 }
 
 void PreRollMicrophone::chime_player_state_(media_player::MediaPlayerState state) {
   LockGuard lock(mutex_);
   const int64_t now = esp_timer_get_time();
-  update_chime_hold_(now);
-  if (!chime_ || !chime_->holding)
+  expire_chime_(now);
+  if (!chime_ || chime_->closed)
     return;
   if (state == media_player::MEDIA_PLAYER_STATE_ANNOUNCING) {
+    if (chime_->announcement_end_us) {
+      chime_->later_announcement_seen = true;
+      return;
+    }
     chime_->announcement_seen = true;
-    chime_->announcement_end_us.reset();
   } else if (chime_->announcement_seen && !chime_->announcement_end_us) {
     chime_->announcement_end_us = now;
   }
 }
 
-void PreRollMicrophone::update_chime_hold_(int64_t now) {
-  if (!chime_ || !chime_->holding)
+void PreRollMicrophone::expire_chime_(int64_t now) {
+  if (!chime_ || chime_->closed)
     return;
   const auto elapsed = now - chime_->arm_us;
   const bool heard = chime_->last_callback_us.has_value();
-  const bool not_heard = (!heard || !chime_->announcement_seen) && elapsed >= CHIME_FIRST_CALLBACK_LIMIT_US;
+  const bool not_heard = !heard && elapsed >= CHIME_FIRST_CALLBACK_LIMIT_US;
   // The media player can finish decoding before the speaker finishes playing.
   const bool quiet = heard && chime_->announcement_end_us &&
                      now - std::max(*chime_->last_callback_us, *chime_->announcement_end_us) >= CHIME_QUIET_US;
-  const int64_t delay_us = static_cast<int64_t>(wake_sound_mute_delay_ms_) * 1000;
-  const int64_t mute_end_tick = (chime_->end_us + delay_us + CHIME_TAIL_US) * TICKS_PER_US;
-  // Compare sample time, not wall time. Capture can lag the speaker clock.
-  const bool captured_tail = chime_->latest_capture_tick >= mute_end_tick;
-  if (!not_heard && !(quiet && captured_tail) && elapsed < CHIME_HOLD_LIMIT_US)
-    return;
-  chime_->holding = false;
-  chime_->diagnostics.hold_ms = elapsed / 1000;
+  const bool limit = elapsed >= CHIME_CLOSE_LIMIT_US;
+  if (limit && !quiet && !not_heard)
+    ESP_LOGW(TAG, "Wake sound callback limit reached");
+  if (not_heard || quiet || limit)
+    close_chime_(not_heard);
+}
+
+void PreRollMicrophone::close_chime_(bool not_heard) {
+  chime_->closed = true;
   chime_->diagnostics.chime_not_heard = not_heard;
   if (not_heard) {
     chime_->diagnostics.arm_to_chime_start_ms = 0;
     chime_->diagnostics.chime_length_ms = 0;
     ESP_LOGW(TAG, "chime_not_heard");
-  } else {
-    buffer_->set_mute_window(chime_->start_ticks + (delay_us - CHIME_LEAD_US) * TICKS_PER_US, mute_end_tick);
   }
-  // VA has not consumed any replay during HOLD, so HOLD cannot earn replay credit.
-  buffer_->resume_replay(now / 1000);
 }
 
-void PreRollMicrophone::cancel_chime_hold_() {
+void PreRollMicrophone::update_chime_window_() {
+  const int64_t delay_us = static_cast<int64_t>(wake_sound_mute_delay_ms_) * 1000;
+  const int64_t end = (chime_->end_us + delay_us + CHIME_TAIL_US) * TICKS_PER_US;
+  buffer_->set_mute_window(chime_->start_ticks + (delay_us - CHIME_LEAD_US) * TICKS_PER_US, end);
+}
+
+int64_t PreRollMicrophone::release_horizon_(int64_t now) const {
+  if (chime_->closed)
+    return INT64_MAX;
+  // The speaker must report playback within 60 ms. At release, [t - delay - tail,
+  // t - delay + lead] ends at or before now - slack. Its playback has been reported.
+  // The latest reported playback end is sufficient; no open mute end is necessary.
+  return (now + static_cast<int64_t>(wake_sound_mute_delay_ms_) * 1000 - CHIME_LEAD_US - CHIME_REPORT_SLACK_US) *
+         TICKS_PER_US;
+}
+
+void PreRollMicrophone::record_chime_delivery_(int64_t now, int64_t first_tick) {
+  if (!chime_ || !replay_gate_ms_)
+    return;
+  auto &d = chime_->diagnostics;
+  if (first_tick > 0 && now * TICKS_PER_US > first_tick)
+    d.max_lag_ms = std::max(d.max_lag_ms, static_cast<uint32_t>((now * TICKS_PER_US - first_tick) /
+                                                               (1000 * TICKS_PER_US)));
+  if (chime_->last_delivery_us)
+    d.max_gap_ms = std::max(d.max_gap_ms, static_cast<uint32_t>((now - *chime_->last_delivery_us) / 1000));
+  chime_->last_delivery_us = now;
+}
+
+void PreRollMicrophone::cancel_chime_() {
   if (!chime_)
     return;
-  if (chime_->holding)
-    chime_->diagnostics.hold_ms = (esp_timer_get_time() - chime_->arm_us) / 1000;
   if (!chime_->cancelled)
     chime_->diagnostics.muted_ms = buffer_->muted_frames() / 16;
-  chime_->holding = false;
+  chime_->closed = true;
   chime_->cancelled = true;
 }
 #endif
@@ -414,9 +448,14 @@ void PreRollMicrophone::loop() {
       return;
     bool regular_wake = wake_bound_;
 #ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
-    update_chime_hold_(esp_timer_get_time());
-    if (chime_ && chime_->holding)
-      return;
+    const auto now_us = chime_ ? esp_timer_get_time() : 0;
+    expire_chime_(now_us);
+    const auto first_tick = chime_ ? buffer_->next_capture_tick() : 0;
+    if (chime_wake_()) {
+      buffer_->set_release_horizon(release_horizon_(now_us));
+      if (!passthrough_ && replay_gate_ms_)
+        fast_loop_.start();
+    }
     regular_wake &= !chime_wake_();
 #endif
     if (regular_wake && !arm_expired_ &&
@@ -434,6 +473,9 @@ void PreRollMicrophone::loop() {
     const auto count = buffer_->pop(AssistLiveComponent::monotonic_ms(), ready, frames, 256);
 #endif
     if (count != 0) {
+#ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
+      record_chime_delivery_(now_us, first_tick);
+#endif
       output_.resize(count * sizeof(StereoFrame));
       std::memcpy(output_.data(), frames, output_.size());
       // Output and capture share the mutex to keep the pass-through splice ordered.
@@ -502,12 +544,14 @@ void PreRollMicrophone::finish_turn() {
       last_pre_roll_ms_ = replay_gate_ms_ ? buffer_->pre_roll_ms() : 0;
       log_turn_();
 #ifdef USE_ASSIST_LIVE_WAKE_SOUND_MUTE
-      cancel_chime_hold_();
+      cancel_chime_();
       if (chime_) {
         const auto &d = chime_->diagnostics;
         ESP_LOGD(TAG, "Turn chime arm_to_chime_start_ms=%" PRId32 " chime_length_ms=%" PRIu32
-                 " muted_ms=%" PRIu32 " hold_ms=%" PRIu32 " wake_sound_mute_delay_ms=%" PRIu32 " chime_not_heard=%u",
-                 d.arm_to_chime_start_ms, d.chime_length_ms, d.muted_ms, d.hold_ms, d.wake_sound_mute_delay_ms,
+                 " muted_ms=%" PRIu32 " max_lag_ms=%" PRIu32 " max_gap_ms=%" PRIu32
+                 " wake_sound_mute_delay_ms=%" PRIu32 " chime_not_heard=%u",
+                 d.arm_to_chime_start_ms, d.chime_length_ms, d.muted_ms, d.max_lag_ms, d.max_gap_ms,
+                 d.wake_sound_mute_delay_ms,
                  static_cast<unsigned>(d.chime_not_heard));
       }
 #endif

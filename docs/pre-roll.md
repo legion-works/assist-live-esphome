@@ -87,7 +87,7 @@ The component holds all frames from the arm until this gate, also with microphon
 The two VA rings have empty buffers before this signal.
 The component sends no historical frame to VA before this gate.
 
-For a wake without a wake sound hold, the detection-to-gate interval has a 1000 ms limit.
+For a wake without wake sound mute, the detection-to-gate interval has a 1000 ms limit.
 At 1001 ms or more, the component clears PCM and gives the turn no history.
 It discards new PCM until the gate or turn end.
 The log field `arm_to_start_ms` gives detection-to-gate time, not detection-to-microphone-start time.
@@ -113,16 +113,16 @@ assist_live:
 
 Set `announcement_speaker`, `announcement_player`, and `buffer_feedback: true` when `wake_sound_mute` is `true`.
 See [Configuration](#configuration) for the necessary ESPHome microphone-buffer interface.
-When the wake-sound switch is on, the wake handler arms the hold and requests the stock sound.
+When the wake-sound switch is on, the wake handler starts to monitor playback and requests the stock sound.
 It starts VA without the 300 ms wait. Button starts and reply restarts do not change.
-If the hold buffer is not available, the handler uses the stock 300 ms wait.
+If the mute buffer is not available, the handler uses the stock 300 ms wait.
 
-The component holds the lookback and new microphone audio. It sends no audio to VA during this hold.
-Speaker callbacks give the start and end times of the sound.
+Audio flows after the replay gate, also when the speaker plays the wake sound.
+The component does not wait for the sound to end. The server ends input after 600 ms without audio.
 
-The hold waits for `ANNOUNCING` to start and stop.
-It then waits for 60 ms with no speaker callback. Each new speaker callback restarts this interval.
-The newest microphone sample must be at or after the end of the mute interval before release.
+While the component monitors the chime, the minimum sample age for output is `max(0, 80 ms − configured interval)`.
+This rule is correct only if the speaker reports playback in 60 ms or less.
+When monitoring ends, the rule adds no wait. The usual replay pacing and capture intervals continue.
 
 The microphone stream can receive the sound after the speaker reports it.
 `wake_sound_mute_delay_ms` moves the mute interval to correct for this difference.
@@ -130,33 +130,32 @@ Use an integer from 0 to 1000 ms. The default is 300 ms. Use 0 for the unshifted
 The component adds this value to the speaker start and end times.
 It sets each PCM sample to `0` from 20 ms before the adjusted start to 120 ms after the adjusted end.
 
-After the speaker reports the end, the hold usually waits for the configured interval plus 120 ms.
-The next group of microphone samples can add 16 ms. The 120 ms and sample wait also apply at 0 ms.
-At the 300 ms setting, a typical Voice PE hold ends about 720 to 830 ms after the arm.
+Speaker callbacks give the playback times. Only the first announcement after the arm counts.
+The most recent playback report gives the end of the mute interval.
+If the player stays in `ANNOUNCING` but playback stops, the end of the mute interval does not change.
+Monitoring ends when the player stops `ANNOUNCING` and there is no callback for 60 ms.
+The component sends all other samples without change. `buffer_feedback` is necessary for catch-up.
 
-The component sends all other samples without change. It uses the usual replay rate to send the held audio.
-If the hold ends after the replay gate, the turn waits from the gate to the end of the hold.
-This interval decreases as replay catches up with live audio. `buffer_feedback` is necessary for catch-up.
-
-Speaker callbacks do not identify the sound. Audio from a previous announcement can stay in the speaker queue.
-If this audio gives the first callback, the mute interval starts earlier.
-The media player state keeps the hold active while the player decodes the wake sound.
-If the only callback comes from a previous announcement, the hold can use the incorrect speaker times.
+The component ignores speaker callbacks before the first `ANNOUNCING` state.
+Callbacks do not identify the sound. A previous announcement can give a callback after this state starts.
+In this case, the mute interval can start before the wake sound.
 
 The first speaker callback and entry to `ANNOUNCING` must occur in less than 1000 ms after the arm.
-If one does not occur, the component logs `chime_not_heard` and releases the audio without changes.
+If one does not occur, the component logs `chime_not_heard` and does not mute the sound interval.
 
-The hold cannot be more than 1500 ms. At that limit, the component mutes only the interval it knows, with the same margins.
-A setting near 1000 ms can cause release at the 1500 ms limit before the component gets the last sample in the mute interval.
+At 1500 ms after arm, the component stops monitoring the chime. If this limit ends monitoring, the component logs one warning.
 It cannot classify samples that have no capture timestamp. These samples stay unchanged.
-Privacy mute, Stop, and a canceled turn or VA error discard the held audio.
+Privacy mute, Stop, and a canceled turn or VA error clear the mute state and the queue.
 
-The queue has room for the lookback, the 1500 ms hold, and 16 ms more for one unit of input.
+The queue has room for the lookback and 1516 ms of new audio if the replay gate is late.
 If the replay gate is late and the queue is full, the queue keeps the lookback.
 It discards the oldest audio after the mute interval first. The `overflows` and `dropped_ms` records count discarded audio.
 The queue stores one capture timestamp for each unit of input. It calculates sample times from that timestamp.
 
-The debug log reports `arm_to_chime_start_ms`, `chime_length_ms`, `hold_ms`, and `wake_sound_mute_delay_ms`.
+The debug log reports `arm_to_chime_start_ms`, `chime_length_ms`, and `wake_sound_mute_delay_ms`.
+`max_lag_ms` gives the largest sample age when the component supplies audio after the replay gate.
+This value includes lookback samples. `max_gap_ms` gives the longest time without audio after the replay gate.
+It includes the time from the gate to the first audio output and the times between successive outputs.
 It also reports `chime_not_heard` and `muted_ms`. `muted_ms` measures PCM that the wake sound mute sets to `0`.
 
 ### Measure the microphone time offset
@@ -238,7 +237,7 @@ The configured interval is before detection.
 The detection-to-gate bridge also counts as history.
 Total history has a 1000 ms maximum, with that bridge.
 If necessary, the replay gate removes the oldest frames and counts `trimmed_ms`.
-With a wake sound hold, the component keeps those frames and counts at most 1000 ms as history.
+With wake sound mute, the component keeps those frames and counts at most 1000 ms as history.
 The newest history stays continuous with live audio.
 
 Public wake detection supplies no acoustic word-end timestamp.
