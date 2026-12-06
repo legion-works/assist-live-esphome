@@ -52,6 +52,10 @@ Set `assist_live_device`, `assist_live_hmac_key`, and `assist_live_server` in th
 The example uses them as the anonymous device identifier, 32-byte hexadecimal HMAC key, and server address.
 It selects UDP timing events. No transport selection result is available.
 
+Keep **Wake sound** off on the Voice PE. Use the LED ring as the listening signal.
+If you use the chime, wait for it to end before you speak. More commands can give incorrect transcripts.
+See the [wake sound trade-off](docs/pre-roll.md#wake-sound-trade-off) for test results.
+
 The optional [microphone history](docs/pre-roll.md) keeps audio from before wake detection for wake-word turns with the wake sound off.
 Its lookback defaults to 200 ms. The base example keeps it off.
 Use [examples/voice-pe-pre-roll.yaml](examples/voice-pe-pre-roll.yaml) for the history option and [device diagnostics](docs/diagnostics.md).

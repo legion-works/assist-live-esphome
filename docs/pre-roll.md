@@ -74,7 +74,7 @@ It then removes the two arm calls and the timing `action`, and compares the comp
 
 A button, follow-up, or announcement does not arm history.
 By default, the wake-sound switch must be off at the arm and at the replay gate.
-See [Wake sound](#wake-sound) to use history with the wake sound on.
+See [Wake sound trade-off](#wake-sound-trade-off) before you use history with the wake sound on.
 
 The post-start call checks public VA `is_running()` after the synchronous wake request.
 The pre-start call accepts an arm only while VA is in `IDLE`.
@@ -98,6 +98,27 @@ Unmute cannot use previous history.
 Stop, error, disconnect, and shutdown clear the queue.
 
 ## Wake sound
+
+### Wake sound trade-off
+
+The recommended setup keeps **Wake sound** off. Use the LED ring as the listening signal.
+If you use the chime, wait for it to end before you speak. More commands can give incorrect transcripts.
+
+The Voice PE microphone receives the chime. Most of its energy is at 790–940 Hz, in the voice frequency range.
+The Voice PE audio processor does not remove it.
+In offline tests without the chime, the transcript was the same as the command text for 98.0 % of commands.
+With the chime in the audio, the result was 75.5 % when the user spoke about 0.4 s after it ended.
+When the user spoke during the chime, the result was 48–61 %.
+
+With the wake sound on, stock ESPHome waits 300 ms, then starts to listen without microphone history.
+The chime fills the first part of the recording. Four of six commands did not give a satisfactory result in the stock device test.
+See the [verification record](verification.md#wake-sound-and-voice-recognition-2026-12-06) for the test method and other results.
+
+### Wake sound mute (not recommended)
+
+The `wake_sound_mute` option and `wake_sound_mute_delay_ms` stay available.
+The interval from the playback report to the chime in the microphone stream changed between builds. It was approximately 130–290 ms.
+The mute sets samples to `0`. This also removes words that the user speaks during the chime.
 
 The wake sound mute option is off by default. To enable it with the stock Voice PE overlay, add:
 
@@ -158,7 +179,7 @@ This value includes lookback samples. `max_gap_ms` gives the longest time withou
 It includes the time from the gate to the first audio output and the times between successive outputs.
 It also reports `chime_not_heard` and `muted_ms`. `muted_ms` measures PCM that the wake sound mute sets to `0`.
 
-### Measure the microphone time offset
+#### Measure the microphone time offset
 
 1. Set `wake_sound_mute_delay_ms` to 0. Record the STT input. Do not speak after the wake word.
 2. Find the start of the exact-zero interval in the recording. Find the start of the chime in the same recording.
