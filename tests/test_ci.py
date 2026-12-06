@@ -22,6 +22,10 @@ def test_release_strategy_has_matching_version_source() -> None:
         assert package.get("prerelease") is True
         assert package.get("include-component-in-tag") is False
         assert package.get("include-v-in-tag") is True
+    # Each release after the first increases only the alpha number; the default strategy
+    # turns a feature after 0.1.0-alpha.1 into 0.2.0-alpha.1.
+    assert package.get("prerelease") is True
+    assert package.get("versioning") == "prerelease"
     assert manifest["."] == (ROOT / "version.txt").read_text().strip()
 
 
