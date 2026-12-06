@@ -38,6 +38,33 @@ Thus the build is not fully reproducible or offline.
 WARNING: Do not flash the compile fixture. Its credentials are fake.
 Do not connect to a device for this check.
 
+## Source install for the first release
+
+Use these steps after the first release. There is no release tag at this time.
+
+1. Use ESPHome `2026.11.2`.
+2. Download the source archive for the release tag. Open the archive.
+3. Copy `voice-pe.yaml` and the `wake-word*.yaml` files to your ESPHome configuration directory.
+4. In `voice-pe.yaml`, replace only the local `assist_live` entry in `external_components` with the entry below.
+   Keep the `voice_kit` entry.
+5. Replace `vX.Y.Z` with the same release tag that you used for the source archive.
+6. Set the values in your external `secrets.yaml`. See [Example credentials](#example-credentials).
+7. Run `esphome compile voice-pe.yaml` in your ESPHome configuration directory.
+
+```yaml
+  - source:
+      type: git
+      url: https://github.com/legion-works/assist-live-esphome
+      ref: vX.Y.Z
+    components: [assist_live]
+    refresh: never
+```
+
+For optional microphone history, also copy `voice-pe-pre-roll.yaml` and `pre-roll.yaml` to that directory.
+For this option, run `esphome compile voice-pe-pre-roll.yaml`.
+Keep `buffer_feedback` off with stock ESPHome `2026.11.2`.
+The release contains source only. ESPHome builds the firmware locally.
+
 ## Example
 
 Use [examples/voice-pe.yaml](examples/voice-pe.yaml) as a source template.
@@ -46,7 +73,11 @@ It uses the local `components/` directory because this project has no release.
 Keep actual flash credentials in an external secrets directory.
 Copy the example to that directory. Change its local component path to your source checkout.
 Keep the `wake-word*.yaml` fragments together, or point the wake include to the source checkout.
+
+### Example credentials
+
 Put the actual `secrets.yaml` adjacent to that copy, not in this repository.
+Set `wifi_ssid` and `wifi_password` for the Voice PE.
 
 Set `assist_live_device`, `assist_live_hmac_key`, and `assist_live_server` in the external secrets file.
 The example uses them as the anonymous device identifier, 32-byte hexadecimal HMAC key, and server address.
@@ -72,7 +103,8 @@ VA must stop and the announcement must end. The wait for the two has a 500 ms li
 
 If the handler gets a `Stop` detection during that wait or the 300 ms interval for the wake sound, it cancels the restart.
 The stock Voice PE package turns on the `Stop` model only 1 s after an announcement starts and turns it off when announcements end.
-Thus a spoken `Stop` is usually not detected during this wait or the wake sound, and the restart continues.
+Thus the `Stop` model usually does not find a spoken `Stop` during this wait or the wake sound.
+The restart then continues.
 `Stop` cannot start a new turn in these cases. It can stop VA, an announcement, or a ringing timer.
 A wake word that stops a ringing timer during the wait also cancels the restart.
 
