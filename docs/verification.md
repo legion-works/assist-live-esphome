@@ -638,7 +638,7 @@ Release workflows run only through manual dispatch.
 Their first step stops unless `ASSIST_LIVE_RELEASES_APPROVED` is `true`.
 The operator sets this repository `variable` only after explicit publication approval.
 Only the release `job` has write access.
-The project has no release. No workflow ran on GitHub during these local checks.
+No workflow ran on GitHub during these local checks.
 
 `ci-complete` has a dependency on all other `jobs` and runs with `always()`.
 Its tests parse the workflow and run its actual gate command.
@@ -709,10 +709,8 @@ The unchanged-text local-source tests and the changed-message mutation checks st
 
 Date: `2026-10-24`.
 
-The release configuration uses the Python strategy and the root `pyproject.toml`.
-Its `[project].version` and `.release-please-manifest.json` each contain `0.0.0`.
-No `version.txt` file is necessary.
-The project is experimental and has no release.
+At bootstrap, the release configuration used the Python strategy and the root `pyproject.toml`.
+Its `[project].version` and `.release-please-manifest.json` each contained `0.0.0`.
 
 The pinned release action's `package-lock.json` selects release-please `17.1.2`.
 Source key: `packages["node_modules/release-please"].version`.
@@ -727,14 +725,17 @@ Sources:
 - <https://github.com/googleapis/release-please/blob/5d62849f23940e3dc1dd08beb2732792c2f6ea0e/src/strategies/python.ts>
 - <https://github.com/googleapis/release-please/blob/5d62849f23940e3dc1dd08beb2732792c2f6ea0e/src/updaters/python/pyproject-toml.ts>
 
-The configuration test checks that the strategy's version source is a file and agrees with the release manifest.
-With the simple strategy, its first run stopped because `version.txt` was missing:
+The bootstrap configuration test checked that the strategy's version source was a file and agreed with the release manifest.
+With the simple strategy, that test stopped because `version.txt` was missing:
 
 ```text
 assert version_file.is_file()
 E       AssertionError: assert False
 1 failed in 0.02s
 ```
+
+For the alpha, the simple strategy updates `version.txt` and `.release-please-manifest.json`.
+The configuration test checks that the two versions agree. The Python project file is only for the development environment.
 
 The development group uses `pytest==9.1.1`, the version from the bootstrap lock file.
 No test or dependency requirement made the lower `8.4.2` version necessary.

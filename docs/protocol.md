@@ -1,6 +1,5 @@
 # Device timing events
 
-The project is experimental and has no release.
 
 ## Server contract
 

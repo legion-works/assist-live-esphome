@@ -1,6 +1,5 @@
 # Optional microphone history
 
-The project is experimental and has no release.
 The default example has no microphone history.
 Keep this option off until a device test gives satisfactory results.
 

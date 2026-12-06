@@ -4,7 +4,6 @@ Record date: 2026-10-24 (UTC). For current behavior, see [device timing events](
 
 Device trial: not run (no test device at this time).
 
-The project is experimental and has no release.
 No transport selection or hardware performance result is available.
 
 ## Firmware

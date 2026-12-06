@@ -1,12 +1,20 @@
 # assist-live-esphome
 
-An experimental ESPHome component for assist-live. This project has no release.
+**First public alpha: `0.1.0-alpha.1`.** Install from [source](#source-install-for-the-first-release). Pin `external_components` to `v0.1.0-alpha.1`. No compiled firmware is available.
 
 The component sends authenticated device timing events through UDP or WebSocket.
 It reports wake detection, a microphone-start proxy, and playback-state proxies.
 See [device timing events](docs/protocol.md) for credentials, configuration, and signal limits.
 The example extends the stock Home Assistant Voice Preview Edition (Voice PE) package.
 The stock package keeps control of voice, wake words, timers, and the media player.
+
+## Alpha limits
+
+- The wake sound tests use recordings from one Voice PE in one room. These results do not apply to other devices or rooms.
+- Keep the Voice PE wake sound off. See the [wake sound trade-off](docs/pre-roll.md#wake-sound-trade-off).
+- Keep the experimental reply window and reply restart options off. See [Example](#example).
+
+The project makes no measured claims about latency, pause safety, or accuracy.
 
 ## Development check
 
@@ -40,14 +48,12 @@ Do not connect to a device for this check.
 
 ## Source install for the first release
 
-Use these steps after the first release. There is no release tag at this time.
-
 1. Use ESPHome `2026.11.2`.
-2. Download the source archive for the release tag. Open the archive.
-3. Copy `voice-pe.yaml` and the `wake-word*.yaml` files to your ESPHome configuration directory.
+2. Download the source archive for `v0.1.0-alpha.1` from [GitHub Releases](https://github.com/legion-works/assist-live-esphome/releases). Open the archive.
+3. From `examples/`, copy `voice-pe.yaml` and the `wake-word*.yaml` files to your ESPHome configuration directory.
 4. In `voice-pe.yaml`, replace only the local `assist_live` entry in `external_components` with the entry below.
    Keep the `voice_kit` entry.
-5. Replace `vX.Y.Z` with the same release tag that you used for the source archive.
+5. Make sure that `ref` is the same release tag that you used for the source archive.
 6. Set the values in your external `secrets.yaml`. See [Example credentials](#example-credentials).
 7. Run `esphome compile voice-pe.yaml` in your ESPHome configuration directory.
 
@@ -55,7 +61,7 @@ Use these steps after the first release. There is no release tag at this time.
   - source:
       type: git
       url: https://github.com/legion-works/assist-live-esphome
-      ref: vX.Y.Z
+      ref: v0.1.0-alpha.1
     components: [assist_live]
     refresh: never
 ```
@@ -68,7 +74,7 @@ The release contains source only. ESPHome builds the firmware locally.
 ## Example
 
 Use [examples/voice-pe.yaml](examples/voice-pe.yaml) as a source template.
-It uses the local `components/` directory because this project has no release.
+The example in the repository uses its local `components/` directory for development.
 
 Keep actual flash credentials in an external secrets directory.
 Copy the example to that directory. Change its local component path to your source checkout.
@@ -108,8 +114,6 @@ The restart then continues.
 `Stop` cannot start a new turn in these cases. It can stop VA, an announcement, or a ringing timer.
 A wake word that stops a ringing timer during the wait also cancels the restart.
 
-Wake words in the middle of a reply usually give no detection in the current checks.
-With 2 s or more of reply left, the detector accepted 0 of 4 test cases.
 See [the wake policy](ARCHITECTURE.md#reply-wake-window) for limits and logs.
 
 ## Documentation

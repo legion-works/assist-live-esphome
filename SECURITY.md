@@ -1,6 +1,6 @@
 # Vulnerability reports
 
-This project is experimental and has no release.
+The component is an alpha.
 The component sends HMAC-authenticated timing events through UDP or WebSocket.
 The two transports do not encrypt the events. Use an isolated network.
 The WebSocket sender also receives transport control frames.

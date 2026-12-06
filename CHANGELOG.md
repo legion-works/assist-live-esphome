@@ -14,5 +14,3 @@
 - Add reply-window and reply-restart options. Each is off by default. The window uses Very sensitive cutoffs through playback and for 2000 ms after playback ends.
 - With reply restart on, a named wake during a voice-assistant reply stops playback and starts a new wake turn after the stop. The wait has a 500 ms limit.
 - Keep available microphone history through reply stop and restart. Stop, mute, error, disconnect, and a wake that stops a ringing timer cancel a pending restart.
-
-This project is experimental and has no release.

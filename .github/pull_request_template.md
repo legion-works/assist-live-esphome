@@ -13,5 +13,4 @@ Give the change and its cause.
 
 ## Publication
 
-This project is experimental and has no release.
 Publication must have explicit operator approval. This pull request gives no publication approval.

@@ -1,6 +1,6 @@
 # Contributing
 
-This project is experimental and has no release.
+The component is an alpha.
 Discuss changes to the component boundary before implementation.
 Keep each change small for review.
 

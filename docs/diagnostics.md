@@ -1,6 +1,5 @@
 # Optional device diagnostics
 
-The project is experimental and has no release.
 The default example has no diagnostic entities from `assist_live`.
 `examples/voice-pe-pre-roll.yaml` and its compile fixture enable the optional measurements.
 Home Assistant lists these entities in the device diagnostics.

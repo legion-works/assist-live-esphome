@@ -4,7 +4,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tomllib
 from pathlib import Path
 
 import pytest
@@ -15,17 +14,15 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_release_strategy_has_matching_version_source() -> None:
     config = json.loads((ROOT / "release-please-config.json").read_text())
-    strategy = config["packages"]["."]["release-type"]
-    version_file = (
-        ROOT / {"python": "pyproject.toml", "simple": "version.txt"}[strategy]
-    )
-    assert version_file.is_file()
-    if strategy == "python":
-        version = tomllib.loads(version_file.read_text())["project"]["version"]
-    else:
-        version = version_file.read_text().strip()
+    package = config["packages"]["."]
     manifest = json.loads((ROOT / ".release-please-manifest.json").read_text())
-    assert manifest["."] == version
+    assert package["release-type"] == "simple"
+    if manifest["."] == "0.0.0":
+        assert package.get("initial-version") == "0.1.0-alpha.1"
+        assert package.get("prerelease") is True
+        assert package.get("include-component-in-tag") is False
+        assert package.get("include-v-in-tag") is True
+    assert manifest["."] == (ROOT / "version.txt").read_text().strip()
 
 
 def load_workflow(name: str) -> dict:
