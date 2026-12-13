@@ -2660,3 +2660,14 @@ Cancellation gave no better results than the chime in the audio. The audio proce
 The interval from the playback report to the chime in the microphone stream changed between builds. It was approximately 130–290 ms.
 The recommended setup keeps **Wake sound** off and uses the LED ring as the listening signal.
 The `wake_sound_mute` and `wake_sound_mute_delay_ms` options stay available, but are not recommended.
+
+## ESPHome 2026.11.3 (2026-12-13 UTC)
+
+The lock file and CI use ESPHome `2026.11.3`. The Voice PE package stays at `26.9.0`.
+The [ESPHome changes](https://github.com/esphome/esphome/compare/2026.11.2...2026.11.3) do not change the audio, voice assistant, API, or core files in the review.
+The new tag has the same source files and line numbers for microphone history.
+
+The test suite gave `426 passed` on Python `3.14.3` and `3.12.13`. This includes the native C++ tests.
+The UDP, WebSocket, reply-wake pre-roll, and transport probe builds gave satisfactory results with no new warnings.
+The release check accepted the `2026.11.3` version in the build headers.
+No check used a device or Home Assistant.

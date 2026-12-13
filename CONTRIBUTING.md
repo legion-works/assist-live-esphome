@@ -10,7 +10,7 @@ Install `uv`, Task, `actionlint`, and Gitleaks.
 Use Python `>=3.12.0,<3.15` and a system C++20 compiler for the native tests.
 
 The development lock is not for Intel macOS.
-On that platform, the [ESPHome `2026.11.2` package](https://pypi.org/pypi/esphome/2026.11.2/json) specifies `cryptography==50.0.2`.
+On that platform, the [ESPHome `2026.11.3` package](https://pypi.org/pypi/esphome/2026.11.3/json) specifies `cryptography==50.0.2`.
 The [aioesphomeapi `46.25.1` package](https://pypi.org/pypi/aioesphomeapi/46.25.1/json) specifies `cryptography<49.0.0`.
 On an Intel Mac, use an x86-64 Linux virtual machine or a container with Python, the compiler, and the tools listed above.
 

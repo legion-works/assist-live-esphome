@@ -32,7 +32,7 @@ Set `ESPHOME_WORK_DIR` to change it.
 The Taskfile sets `ESPHOME_DATA_DIR` to `<work-root>/data` and `ESPHOME_BUILD_PATH` to `<work-root>/build`.
 The check includes compilation and secret checks of the source output and the repository.
 
-The lock file and CI select ESPHome `2026.11.2`.
+The lock file and CI select ESPHome `2026.11.3`.
 The development lock is not for Intel macOS.
 On that platform, the upstream dependencies specify different versions of `cryptography`.
 This compile check is not a hardware compatibility claim.
@@ -48,7 +48,7 @@ Do not connect to a device for this check.
 
 ## Source install for the first release
 
-1. Use ESPHome `2026.11.2`.
+1. Use ESPHome `2026.11.3`.
 2. Download the source archive for `v0.1.0-alpha.1` from [GitHub Releases](https://github.com/legion-works/assist-live-esphome/releases). Open the archive.
 3. From `examples/`, copy `voice-pe.yaml` and the `wake-word*.yaml` files to your ESPHome configuration directory.
 4. In `voice-pe.yaml`, replace only the local `assist_live` entry in `external_components` with the entry below.
@@ -68,7 +68,7 @@ Do not connect to a device for this check.
 
 For optional microphone history, also copy `voice-pe-pre-roll.yaml` and `pre-roll.yaml` to that directory.
 For this option, run `esphome compile voice-pe-pre-roll.yaml`.
-Keep `buffer_feedback` off with stock ESPHome `2026.11.2`.
+Keep `buffer_feedback` off with stock ESPHome `2026.11.3`.
 The release contains source only. ESPHome builds the firmware locally.
 
 ## Example

@@ -6,9 +6,9 @@ ESPHome is the external build framework. This repository does not copy its sourc
 Its Python code and other non-runtime parts use the MIT license.
 Its C++ runtime uses the GNU General Public License version 3.
 
-Source: <https://github.com/esphome/esphome/tree/c407b715e5d1e75bab42e78cecb0e46e2b54ab8f>
+Source: <https://github.com/esphome/esphome/tree/f8a417f03cf2f160e79df368782e69294d34527e>
 
-License: <https://github.com/esphome/esphome/blob/c407b715e5d1e75bab42e78cecb0e46e2b54ab8f/LICENSE>
+License: <https://github.com/esphome/esphome/blob/f8a417f03cf2f160e79df368782e69294d34527e/LICENSE>
 
 ## Home Assistant Voice PE package
 
