@@ -1,5 +1,7 @@
 # Contributing
 
+This repository is archived and accepts no changes. The text below is a record.
+
 The component is an alpha.
 Discuss changes to the component boundary before implementation.
 Keep each change small for review.

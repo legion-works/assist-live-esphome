@@ -1,5 +1,7 @@
 # Vulnerability reports
 
+This repository is archived. The project does not repair defects in this component, also not security defects. Use the standard firmware of your satellite.
+
 The component is an alpha.
 The component sends HMAC-authenticated timing events through UDP or WebSocket.
 The two transports do not encrypt the events. Use an isolated network.

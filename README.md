@@ -1,5 +1,13 @@
 # assist-live-esphome
 
+**This repository is archived since 2026-12-30.** The project does not change, test, or repair this firmware. This also applies to security defects. Use the standard firmware of your satellite.
+
+- The assist-live integration and server operate with the standard firmware. The server then gets no device times, and each turn record ends with the status `incomplete`. See [turn status](https://github.com/legion-works/assist-live-server/blob/main/docs/protocol.md#turn-status).
+- Voice PE firmware `26.12.0` and subsequent versions can keep the words that you say immediately after the wake word. To use this function, set "Next-generation voice" to on in Home Assistant Labs. On one small home server, a Voice PE stopped its answers while this function was on. The project did not find the cause. Do a test before you use it each day.
+- To remove this component from a Voice PE, install the [standard Voice PE firmware](https://esphome.github.io/home-assistant-voice-pe/).
+
+The text below is a record of the last alpha.
+
 **First public alpha: `0.1.0-alpha.1`.** Install from [source](#source-install-for-the-first-release). Pin `external_components` to `v0.1.0-alpha.1`. No compiled firmware is available.
 
 The component sends authenticated device timing events through UDP or WebSocket.
